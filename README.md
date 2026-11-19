@@ -97,7 +97,7 @@ flowchart LR
 ### Flujo de ejecución previsto (a partir de Sprint 2)
 ```bash
 # 1. Clonar el repositorio
-git clone https://github.com/<usuario-u-org>/enviali.git
+git clone https://github.com/MateoG-2004/enviali.git
 cd enviali
 
 # 2. Levantar los nodos distribuidos aislados (disponible desde v2-infraestructura)
@@ -106,6 +106,15 @@ docker compose up --build
 # 3. (Opcional para demos públicas) Exponer los nodos locales hacia el portal en Vercel
 cloudflared tunnel --url http://localhost:8000
 ```
+
+---
+
+## Documentación y Entregables
+
+- **Entrega 0 — Plan del Proyecto:** [`docs/entrega-0/`](docs/entrega-0/)
+- **Entrega 1 — Propuesta de Arquitectura (4+1 de Kruchten):** [`docs/entrega-1/`](docs/entrega-1/)
+  - **Infografía descriptiva y técnica:** [`docs/entrega-1/infografia-enviali.png`](docs/entrega-1/infografia-enviali.png)
+- **Tablero Scrum (GitHub Projects):** [Kanban/Scrum Enviali](https://github.com/users/MateoG-2004/projects/1)
 
 ---
 
