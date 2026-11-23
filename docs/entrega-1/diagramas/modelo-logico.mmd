@@ -1,0 +1,125 @@
+classDiagram
+    direction LR
+
+    namespace Central_PostgreSQL {
+        class TiendaRegistrada {
+            +UUID id PK
+            +String nombre
+            +String rubro
+            +String slug UK
+            +String base_url
+            +String api_key_hash
+            +Boolean activa
+            +DateTime created_at
+        }
+
+        class Usuario {
+            +UUID id PK
+            +String email UK
+            +String password_hash
+            +Enum rol "ADMIN | TIENDA | CHOFER | COMPRADOR"
+            +UUID tienda_id FK
+            +Boolean activo
+        }
+
+        class TarifaZona {
+            +int id PK
+            +int zona_codigo UK "1:Cba Cap | 2:Interior | 3:Nacional"
+            +String nombre_zona
+            +Decimal tarifa_base
+            +Decimal multiplicador
+            +Decimal precio_por_kg
+        }
+
+        class Dimensiones {
+            +Decimal largo_cm
+            +Decimal ancho_cm
+            +Decimal alto_cm
+            +Decimal peso_real_kg
+            +calcular_peso_volumetrico() Decimal
+            +peso_facturable() Decimal
+        }
+
+        class Envio {
+            +UUID id PK
+            +String tracking_code UK
+            +UUID tienda_id FK
+            +String orden_externa_id
+            +int zona_id FK
+            +UUID chofer_id FK
+            +Enum estado "CREADO | DESPACHADO | EN_TRANSITO | ENTREGADO"
+            +Decimal costo_total
+            +String otp_hash "Hash PIN 4 digitos"
+            +int version "Control optimista · HTTP 409"
+            +DateTime created_at
+            +DateTime updated_at
+            +transicionar_estado(nuevo, version_esperada) bool
+        }
+
+        class HistorialEstado {
+            +UUID id PK
+            +UUID envio_id FK
+            +Enum estado_anterior
+            +Enum estado_nuevo
+            +UUID actor_id FK
+            +String actor_rol
+            +String observacion
+            +DateTime timestamp
+        }
+    }
+
+    namespace Tienda_SQLite_Aislado {
+        class Producto {
+            +int id PK
+            +String sku UK
+            +String nombre
+            +Decimal precio
+            +Decimal largo_cm
+            +Decimal ancho_cm
+            +Decimal alto_cm
+            +Decimal peso_kg
+            +int stock
+        }
+
+        class OrdenLocal {
+            +int id PK
+            +String comprador_email
+            +String direccion_destino
+            +int zona_codigo
+            +Decimal total_productos
+            +Decimal costo_envio
+            +String tracking_code
+            +String estado_orden
+            +DateTime created_at
+        }
+
+        class TrackingReplica {
+            +String tracking_code PK
+            +int orden_local_id FK
+            +String estado_actual
+            +int version_central
+            +String ultima_ubicacion
+            +DateTime ultimo_evento_at
+            +Boolean pendiente_reconciliacion
+            +DateTime sincronizado_at
+        }
+    }
+
+    TiendaRegistrada "1" --> "0..*" Usuario : vincula
+    TiendaRegistrada "1" --> "0..*" Envio : origina
+    TarifaZona "1" --> "0..*" Envio : aplica tarifa
+    Usuario "1" --> "0..*" Envio : gestiona / entrega
+    Envio "1" *-- "1" Dimensiones : calcula peso
+    Envio "1" *-- "1..*" HistorialEstado : audita cambios
+
+    OrdenLocal "1" --> "1..*" Producto : incluye items
+    OrdenLocal "1" --> "0..1" TrackingReplica : replica estado local
+
+    Envio ..> TrackingReplica : Redis Pub/Sub async
+    TiendaRegistrada ..> OrdenLocal : origen multi-tenant
+
+    classDef central fill:#E8F4FD,stroke:#1E6091,stroke-width:2px,color:#0B2545
+    classDef sqlite fill:#EAF7EE,stroke:#2D6A4F,stroke-width:2px,color:#081C15
+
+    cssClass "TiendaRegistrada,Usuario,TarifaZona,Dimensiones,Envio,HistorialEstado" central
+    cssClass "Producto,OrdenLocal,TrackingReplica" sqlite

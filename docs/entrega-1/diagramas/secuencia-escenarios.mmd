@@ -1,0 +1,69 @@
+sequenceDiagram
+    actor User as 👤 Comprador
+    actor Chofer as 🚚 Chofer / Deposito
+    participant Portal as 🌐 Portal Web<br/>(Vercel Hobby)
+    participant GW as 🚪 Nginx<br/>API Gateway
+    participant T1 as 🏪 Tienda 1<br/>FastAPI<br/>SQLite
+    participant Central as ⚙️ Central<br/>FastAPI<br/>PostgreSQL
+    participant Redis as ⚡ Redis<br/>Pub/Sub
+
+    rect rgb(232, 244, 253)
+        Note over User,Redis: ESCENARIO A · Cotizacion Volumetrica/Zonal, Doble Check, Concurrencia Optimista y Entrega OTP/PIN
+        User->>+Portal: (1) Compra producto + Zona (1: Cba / 2: Int / 3: Nac)
+        Portal->>+T1: (2) POST /checkout/cotizar
+        T1->>+GW: (3) POST /api/v1/cotizar {L, A, H, peso, zona}
+        GW->>+Central: (4) Enruta cotizacion sincrona
+        Note over Central: Calculo tarifario:<br/>peso_vol = (L x A x H) / 5000<br/>facturable = max(peso_real, peso_vol)<br/>costo = tarifa(facturable, mult_zona)
+        Central-->>-GW: (5) 200 OK {costo_envio, peso_facturable}
+        GW-->>-T1: (6) 200 OK {costo_envio}
+        Note over T1: Persiste OrdenLocal en SQLite
+        T1->>+GW: (7) POST /api/v1/envios {orden_id, dim, zona}
+        GW->>+Central: (8) Crea Envio (CREADO, v:1) + otp_hash(PIN)
+        Central--)Redis: (9) PUBLISH {tracking, CREADO, v:1}
+        Central-->>-GW: (10) 201 Created {tracking, pin_4_dig, v:1}
+        GW-->>-T1: (11) 201 Created
+        Redis--)T1: (12) Actualiza TrackingReplica (SQLite)
+        T1-->>-Portal: (13) Compra confirmada + tracking + PIN
+        Portal-->>-User: (14) Muestra tracking_code y PIN 4 digitos
+
+        Note over Chofer,Redis: Doble Check en Deposito + Control Optimista (columna version)
+        T1->>GW: (15) PATCH /envios/{id} {DESPACHADO, v:1}
+        GW->>Central: (16) UPDATE v:1->2 + PUBLISH Redis
+        Chofer->>+GW: (17) Escaneo: PATCH {EN_TRANSITO, v_esp:2}
+        GW->>+Central: (18) UPDATE envios SET estado='EN_TRANSITO',<br/>version=version+1 WHERE id=:id AND version=2
+
+        alt rowcount == 0 (doble escaneo simultaneo)
+            Central-->>GW: (19a) HTTP 409 Conflict
+            GW-->>Chofer: (20a) 409 Conflict · obliga re-lectura
+        else rowcount == 1 (sin conflicto)
+            Central--)Redis: (19b) PUBLISH {EN_TRANSITO, v:3}
+            Central-->>-GW: (20b) 200 OK {EN_TRANSITO, v:3}
+            GW-->>-Chofer: (21b) 200 OK
+            Redis--)T1: (22b) Actualiza TrackingReplica (v:3)
+        end
+
+        Note over User,Redis: Validacion de Entrega en Destino con OTP/PIN de 4 digitos
+        User->>Chofer: (23) Dicta PIN 4 digitos
+        Chofer->>+GW: (24) POST /envios/{id}/entregar {pin, v:3}
+        GW->>+Central: (25) Valida otp_hash + UPDATE ENTREGADO (v:4)
+        Central--)Redis: (26) PUBLISH {ENTREGADO, v:4}
+        Central-->>-GW: (27) 200 OK {ENTREGADO, v:4}
+        GW-->>-Chofer: (28) Entrega confirmada
+        Redis--)T1: (29) Actualiza TrackingReplica (v:4)
+    end
+
+    rect rgb(255, 243, 224)
+        Note over User,Redis: ESCENARIO B · Resiliencia / Failover sin SPOF ante caida de Central y Reconciliacion
+        Note over Central: 💥 Caida abrupta del Nodo Central (sin SPOF)
+        User->>+Portal: (B1) GET /tracking/{code}
+        Portal->>+GW: (B2) Consulta en Central
+        GW-->>-Portal: (B3) 503 Service Unavailable / Timeout
+        Portal->>+T1: (B4) Failover: GET /replica/tracking/{code}
+        Note over T1: Lee TrackingReplica (SQLite local)
+        T1-->>-Portal: (B5) 200 OK {estado, modo_contingencia: true}
+        Portal-->>-User: (B6) Tracking operativo sin interrupcion
+
+        Note over Central: 🔄 Recuperacion de Central + PostgreSQL
+        Central--)Redis: (B7) Reconcilia y republica eventos
+        Redis--)T1: (B8) Resincroniza TrackingReplica
+    end

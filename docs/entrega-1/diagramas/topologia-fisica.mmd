@@ -1,0 +1,75 @@
+flowchart LR
+    subgraph Publico["Capa Publica Gratuita ($0 · HTTPS)"]
+        direction TB
+        ACT["👤 Compradores y Choferes<br/>Navegador Web / Movil"]
+        VERCEL["☁️ Portal Web Enviali · Vercel Hobby<br/>FastAPI + Jinja2 + CSS CDN + HTMX<br/>https://enviali.vercel.app"]
+        CF["🛡️ Cloudflare Tunnel (cloudflared)<br/>Exposicion HTTPS gratuita sin VPS"]
+        ACT -->|HTTPS| VERCEL
+        VERCEL -->|HTTPS API| CF
+    end
+
+    subgraph Docker["Infraestructura Distribuida Local (Docker Compose · red enviali-net)"]
+        direction LR
+        GW["🚪 API Gateway · Nginx<br/>M4: Enrutamiento unificado<br/>M5: HTTPS/TLS autofirmado<br/>M6: Balanceador (--scale central=3)"]
+
+        subgraph CoreCol["Nucleo Logistico y Mensajeria"]
+            direction TB
+            subgraph Core["Dominio Central (M6: --scale central=3)"]
+                direction TB
+                CEN["⚙️ Nodo Central · FastAPI<br/>Tarifas · Envios · JWT · OTP/PIN<br/>Control Optimista (version -> 409)"]
+                PG[("💾 PostgreSQL<br/>BD Maestra Central<br/>Envios · Historial · Tarifas")]
+                CEN <-->|SQLAlchemy| PG
+            end
+            RED[("⚡ Redis<br/>Pub/Sub eventos · Service Registry TTL (M4)<br/>M6: Cache de cotizaciones")]
+        end
+
+        subgraph Tiendas["Nodos E-Commerce Aislados (Cero SPOF)"]
+            direction TB
+            subgraph T1["Nodo Tienda 1 · Indumentaria"]
+                direction LR
+                E1["🏪 API Tienda 1 · FastAPI<br/>Worker Pub/Sub + Circuit Breaker / Retry (M6)"]
+                DB1[("💾 SQLite Tienda 1<br/>Producto · OrdenLocal<br/>TrackingReplica")]
+                E1 <--> DB1
+            end
+
+            subgraph T2["Nodo Tienda 2 · Alimentos"]
+                direction LR
+                E2["🏪 API Tienda 2 · FastAPI<br/>Worker Pub/Sub + Circuit Breaker / Retry (M6)"]
+                DB2[("💾 SQLite Tienda 2<br/>Producto · OrdenLocal<br/>TrackingReplica")]
+                E2 <--> DB2
+            end
+        end
+
+        CF -->|HTTPS / HTTP| GW
+        CF -.->|"Failover Tracking directo (sin SPOF)"| E1
+        CF -.->|"Failover Tracking directo (sin SPOF)"| E2
+
+        GW -->|REST /api/central/*| CEN
+        GW -.->|REST /api/tienda-1/*| E1
+        GW -.->|REST /api/tienda-2/*| E2
+
+        CEN -->|PUBLISH eventos| RED
+        RED -.->|Broadcast async| E1
+        RED -.->|Broadcast async| E2
+
+        E1 -->|REST sincrono: cotizar y crear| GW
+        E2 -->|REST sincrono: cotizar y crear| GW
+
+        CEN -.->|Heartbeat TTL| RED
+        E1 -.->|Registro TTL| RED
+        E2 -.->|Registro TTL| RED
+    end
+
+    classDef public fill:#E8F4FD,stroke:#1D4ED8,stroke-width:2px,color:#0F172A
+    classDef gateway fill:#FEF3C7,stroke:#B45309,stroke-width:2px,color:#451A03
+    classDef central fill:#DCFCE7,stroke:#15803D,stroke-width:2px,color:#052E16
+    classDef store fill:#EDE9FE,stroke:#6D28D9,stroke-width:2px,color:#2E1065
+    classDef data fill:#F1F5F9,stroke:#334155,stroke-width:2px,color:#0F172A
+    classDef broker fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#450A0A
+
+    class ACT,VERCEL,CF public
+    class GW gateway
+    class CEN central
+    class E1,E2 store
+    class PG,DB1,DB2 data
+    class RED broker
