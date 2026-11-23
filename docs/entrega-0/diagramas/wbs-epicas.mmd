@@ -1,0 +1,83 @@
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, Noto Sans, sans-serif', 'fontSize': '13px', 'primaryTextColor': '#0F172A', 'textColor': '#0F172A', 'tertiaryTextColor': '#0F172A', 'lineColor': '#334155', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#94A3B8'}, 'flowchart': {'curve': 'orthogonal', 'nodeSpacing': 18, 'rankSpacing': 36, 'padding': 14, 'wrappingWidth': 700}}}%%
+flowchart TB
+    ROOT["📦 WBS Enviali — Plataforma Distribuida de Logística ($0 · Python-First)<br/>Grupo N° 10 · 6 Épicas / Sprints · 15 Semanas · Entregas 0–6 (v0-plan-proyecto → v6-final)"]
+
+    subgraph SG1["Sprint 1 · Sem 1–2"]
+        direction TB
+        EP1["📐 Épica 1 (M1): Arquitectura<br/>Entrega 0: v0-plan-proyecto (Sem 1)<br/>Entrega 1: v1-arquitectura (Sem 2)"]
+        W11["1.1 Plan del Proyecto y GitHub Flow<br/>Issues, feature/mX-descripcion y PRs"]
+        W12["1.2 Modelo 4+1 de Kruchten<br/>Lógica, Desarrollo, Procesos, Física, +1"]
+        W13["1.3 Topología Física $0<br/>Vercel Hobby + cloudflared + Docker"]
+        EP1 --> W11 --- W12 --- W13
+    end
+
+    subgraph SG2["Sprint 2 · Sem 3–4"]
+        direction TB
+        EP2["🐳 Épica 2 (M2): Infraestructura<br/>Entrega 2: v2-infraestructura"]
+        W21["2.1 Nodo Central + PostgreSQL<br/>FastAPI tarifas/envíos y BD Maestra"]
+        W22["2.2 Tienda 1 y Tienda 2 + SQLite<br/>SQLite local aislado por tienda"]
+        W23["2.3 Portal Web y Red enviali-net<br/>FastAPI+Jinja2+HTMX en Vercel Hobby<br/>+ Túnel cloudflared + Docker Compose"]
+        EP2 --> W21 --- W22 --- W23
+    end
+
+    subgraph SG3["Sprint 3 · Sem 5–7"]
+        direction TB
+        EP3["📡 Épica 3 (M3): Comunicación<br/>Entrega 3: v3-comunicacion"]
+        W31["3.1 Canal Síncrono REST<br/>Peso volumétrico (L×A×H)/5000 vs real<br/>+ Multiplicadores Zonas 1, 2 y 3"]
+        W32["3.2 Canal Asíncrono Redis Pub/Sub<br/>Broadcast de eventos hacia Workers<br/>para replicar estados en SQLite"]
+        W33["3.3 Concurrencia Optimista<br/>Columna version en PostgreSQL<br/>→ HTTP 409 Conflict ante colisión"]
+        EP3 --> W31 --- W32 --- W33
+    end
+
+    subgraph SG4["Sprint 4 · Sem 8–10"]
+        direction TB
+        EP4["🚪 Épica 4 (M4): Middleware<br/>Entrega 4: v4-middleware"]
+        W41["4.1 Contratos OpenAPI / Swagger<br/>Esquemas tipados Pydantic en servicios"]
+        W42["4.2 API Gateway Nginx<br/>Enrutamiento unificado y proxy inverso"]
+        W43["4.3 Service Registry en Redis<br/>Registro dinámico con TTL y healthcheck"]
+        EP4 --> W41 --- W42 --- W43
+    end
+
+    subgraph SG5["Sprint 5 · Sem 11–13"]
+        direction TB
+        EP5["🔐 Épica 5 (M5): Seguridad<br/>Entrega 5: v5-seguridad"]
+        W51["5.1 JWT + Doble Check + OTP/PIN<br/>Roles TIENDA/CHOFER y PIN 4 dígitos"]
+        W52["5.2 Cifrado HTTPS / TLS<br/>TLS autofirmado en Nginx + HTTPS<br/>en Vercel Hobby y cloudflared"]
+        W53["5.3 Failover sin SPOF y Amenazas<br/>Tracking directo a SQLite de Tiendas<br/>+ Informe formal de riesgos"]
+        EP5 --> W51 --- W52 --- W53
+    end
+
+    subgraph SG6["Sprint 6 · Sem 14–15"]
+        direction TB
+        EP6["⚡ Épica 6 (M6): Escalabilidad<br/>Entrega 6: v6-final"]
+        W61["6.1 Patrones de Resiliencia<br/>Circuit Breaker + 2° patrón:<br/>Retry / Caché Redis de tarifas"]
+        W62["6.2 Escalado Horizontal Nginx<br/>Balanceo de carga hacia Central<br/>(--scale central=3)"]
+        W63["6.3 Estrés Locust y Demo Final<br/>Métricas de rendimiento + Defensa"]
+        EP6 --> W61 --- W62 --- W63
+    end
+
+    ROOT --> EP1
+    ROOT --> EP2
+    ROOT --> EP3
+    ROOT --> EP4
+    ROOT --> EP5
+    ROOT --> EP6
+
+    style SG1 fill:#F8FAFC,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style SG2 fill:#F8FAFC,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style SG3 fill:#F8FAFC,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style SG4 fill:#F8FAFC,stroke:#94A3B8,stroke-width:1.5px,color:#0F172A
+    style SG5 fill:#FFF1F2,stroke:#FDA4AF,stroke-width:1.5px,color:#881337
+    style SG6 fill:#F0FDF4,stroke:#86EFAC,stroke-width:1.5px,color:#14532D
+
+    classDef root fill:#1E3A8A,stroke:#172554,stroke-width:2px,color:#FFFFFF
+    classDef epic fill:#DBEAFE,stroke:#1D4ED8,stroke-width:2px,color:#1E3A8A
+    classDef epicSec fill:#FCE7F3,stroke:#BE185D,stroke-width:2px,color:#831843
+    classDef epicScale fill:#DCFCE7,stroke:#15803D,stroke-width:2px,color:#14532D
+    classDef wp fill:#FFFFFF,stroke:#64748B,stroke-width:1.5px,color:#0F172A
+
+    class ROOT root
+    class EP1,EP2,EP3,EP4 epic
+    class EP5 epicSec
+    class EP6 epicScale
+    class W11,W12,W13,W21,W22,W23,W31,W32,W33,W41,W42,W43,W51,W52,W53,W61,W62,W63 wp

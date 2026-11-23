@@ -1,0 +1,74 @@
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, Noto Sans, sans-serif', 'fontSize': '13px', 'primaryTextColor': '#0F172A', 'textColor': '#0F172A', 'lineColor': '#334155', 'edgeLabelBackground': '#FFFFFF', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#94A3B8'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 22, 'rankSpacing': 36, 'padding': 14, 'wrappingWidth': 460}}}%%
+flowchart TB
+    subgraph GitHubFlow["🔀 Flujo de Trabajo GitHub Flow (main Protegida · Sin Rama Intermedia)"]
+        direction LR
+        MAIN(["🛡️ Rama main (Protegida)<br/>Prohibido push directo"])
+        ISSUE["📋 Issue GitHub Projects<br/>Sprint y Módulo M1..M6"]
+        FEAT["🌿 Rama<br/>feature/mX-descripcion"]
+        PR["🔀 Pull Request<br/>hacia main"]
+        GATE{"✅ ¿1 Aprobación<br/>cruzada + checks?"}
+        FIX["🔧 Ajustes en<br/>feature/mX-descripcion"]
+        MERGE["🚀 Merge a main<br/>Cierra Issue"]
+        TAG(["🏷️ Release / Tag Oficial en main<br/>v0-plan-proyecto · v1-arquitectura<br/>v2-infraestructura · v3-comunicacion<br/>v4-middleware · v5-seguridad · v6-final"])
+
+        MAIN -->|"1. Planificar"| ISSUE
+        ISSUE -->|"2. Branch desde main"| FEAT
+        FEAT -->|"3. Abrir PR"| PR
+        PR -->|"4. Revisar"| GATE
+        GATE -->|"Cambios pedidos"| FIX
+        FIX -->|"Actualizar"| PR
+        GATE -->|"1 Aprobación"| MERGE
+        MERGE -->|"5. Certificar"| TAG
+    end
+
+    subgraph Equipo["👥 Grupo N° 10 — Matriz de Participación y Rotación Cruzada Lead / Reviewer"]
+        direction TB
+
+        subgraph Integrantes["Integrantes y Rotación de Responsabilidades"]
+            direction LR
+            G["👤 Guillermo Gabriel Gimenez · Legajo: 179794<br/>🔵 Lead Developer: M1 · M3 · M5  |  🟣 Reviewer / QA: M2 · M4 · M6"]
+            M["👤 Mateo Agustin Gomes · Legajo: 177320<br/>🟢 Lead Developer: M2 · M4 · M6  |  🟣 Reviewer / QA: M1 · M3 · M5"]
+        end
+
+        subgraph Rotacion["Cobertura Ordenada por Módulo, Sprint y Tag Oficial (M1 → M6)"]
+            direction LR
+            R1["M1 · Arquitectura<br/>Sprint 1 (Sem 1–2)<br/>🔵 Lead: G. Gimenez<br/>🟣 Reviewer: M. Gomes<br/>🏷️ v0-plan-proyecto<br/>🏷️ v1-arquitectura"]
+            R2["M2 · Infraestructura<br/>Sprint 2 (Sem 3–4)<br/>🟢 Lead: M. Gomes<br/>🟣 Reviewer: G. Gimenez<br/>🏷️ v2-infraestructura"]
+            R3["M3 · Comunicación<br/>Sprint 3 (Sem 5–7)<br/>🔵 Lead: G. Gimenez<br/>🟣 Reviewer: M. Gomes<br/>🏷️ v3-comunicacion"]
+            R4["M4 · Middleware<br/>Sprint 4 (Sem 8–10)<br/>🟢 Lead: M. Gomes<br/>🟣 Reviewer: G. Gimenez<br/>🏷️ v4-middleware"]
+            R5["M5 · Seguridad<br/>Sprint 5 (Sem 11–13)<br/>🔵 Lead: G. Gimenez<br/>🟣 Reviewer: M. Gomes<br/>🏷️ v5-seguridad"]
+            R6["M6 · Escalabilidad<br/>Sprint 6 (Sem 14–15)<br/>🟢 Lead: M. Gomes<br/>🟣 Reviewer: G. Gimenez<br/>🏷️ v6-final"]
+            R1 ~~~ R2 ~~~ R3 ~~~ R4 ~~~ R5 ~~~ R6
+        end
+
+        Integrantes ~~~ Rotacion
+    end
+
+    GitHubFlow ~~~ Equipo
+
+    style GitHubFlow fill:#F8FAFC,stroke:#475569,stroke-width:2px,color:#0F172A
+    style Equipo fill:#F8FAFC,stroke:#475569,stroke-width:2px,color:#0F172A
+    style Integrantes fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1.5px,color:#0F172A
+    style Rotacion fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1.5px,color:#0F172A
+
+    classDef leadG fill:#DBEAFE,stroke:#1D4ED8,stroke-width:2px,color:#1E3A8A
+    classDef leadM fill:#DCFCE7,stroke:#15803D,stroke-width:2px,color:#14532D
+    classDef modG fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
+    classDef modM fill:#F0FDF4,stroke:#16A34A,stroke-width:1.5px,color:#14532D
+    classDef mainBranch fill:#1E3A8A,stroke:#172554,stroke-width:2px,color:#FFFFFF
+    classDef step fill:#FEF3C7,stroke:#D97706,stroke-width:2px,color:#78350F
+    classDef feat fill:#CFFAFE,stroke:#0E7490,stroke-width:2px,color:#164E63
+    classDef gate fill:#FFEDD5,stroke:#C2410C,stroke-width:2px,color:#7C2D12
+    classDef fix fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#7F1D1D
+    classDef tag fill:#EDE9FE,stroke:#6D28D9,stroke-width:2px,color:#4C1D95
+
+    class G leadG
+    class M leadM
+    class R1,R3,R5 modG
+    class R2,R4,R6 modM
+    class MAIN,MERGE mainBranch
+    class ISSUE,PR step
+    class FEAT feat
+    class GATE gate
+    class FIX fix
+    class TAG tag

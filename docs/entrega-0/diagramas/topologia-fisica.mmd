@@ -1,0 +1,81 @@
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, Noto Sans, sans-serif', 'fontSize': '15px', 'primaryTextColor': '#0F172A', 'textColor': '#0F172A', 'lineColor': '#334155', 'edgeLabelBackground': '#FFFFFF', 'clusterBkg': '#F8FAFC', 'clusterBorder': '#94A3B8'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 48, 'rankSpacing': 32, 'padding': 14, 'wrappingWidth': 250}}}%%
+flowchart LR
+    subgraph Publico["☁️ Capa Pública Gratuita ($0 · HTTPS)"]
+        direction LR
+        C(["👥 Compradores y Choferes<br/>Navegador Web"])
+        V["🌐 Portal Web Enviali<br/>FastAPI + Jinja2 + HTMX<br/>Vercel Hobby:<br/>https://enviali.vercel.app<br/>(*.vercel.app)"]
+        T["🚇 Cloudflare Tunnel<br/>(cloudflared)<br/>HTTPS gratuito<br/>sin dominio pago"]
+        C -->|"HTTPS"| V
+        V -->|"HTTPS API<br/>Cotizar / Track"| T
+    end
+
+    subgraph Docker["🐳 Infraestructura Distribuida Local (Docker Compose · red enviali-net)"]
+        direction LR
+
+        subgraph Core["Núcleo Central, API Gateway y Mensajería"]
+            direction LR
+            GW["🚪 Nginx<br/>API Gateway<br/>TLS autofirmado (M5)<br/>Balanceador<br/>--scale central=3 (M6)"]
+            CEN["⚙️ Nodo Central<br/>Enviali (FastAPI)<br/>Tarifas Volumétricas<br/>Envíos · JWT · OTP/PIN"]
+            subgraph Data["Datos Maestros y Broker"]
+                direction TB
+                PG[("💾 PostgreSQL<br/>BD Central Maestra")]
+                RED[("⚡ Redis<br/>Broker Pub/Sub +<br/>Service Registry TTL")]
+            end
+            GW -->|"Proxy<br/>REST"| CEN
+            CEN ---|"SQLAlchemy +<br/>Bloqueo Optimista"| PG
+            CEN -->|"Publica<br/>eventos"| RED
+        end
+
+        subgraph Tiendas["Nodos E-commerce Autónomos (Réplicas Locales)"]
+            direction TB
+            subgraph T1["🏪 Nodo Tienda 1 — Indumentaria"]
+                direction TB
+                E1["🛒 API Tienda 1 (FastAPI)<br/>+ Worker Pub/Sub"]
+                DB1[("🗃️ SQLite Local<br/>Catálogo +<br/>TrackingReplica")]
+                E1 --- DB1
+            end
+
+            subgraph T2["🏪 Nodo Tienda 2 — Alimentos"]
+                direction TB
+                E2["🛒 API Tienda 2 (FastAPI)<br/>+ Worker Pub/Sub"]
+                DB2[("🗃️ SQLite Local<br/>Catálogo +<br/>TrackingReplica")]
+                E2 --- DB2
+            end
+        end
+
+        T -->|"Tráfico principal<br/>HTTPS"| GW
+        T -.->|"Tracking directo<br/>(Portal/Tunnel) si Central<br/>cae · sin SPOF"| E1
+        T -.->|"Tracking directo<br/>(Portal/Tunnel) si Central<br/>cae · sin SPOF"| E2
+        E1 -->|"REST síncrono:<br/>cotizar y crear"| GW
+        E2 -->|"REST síncrono:<br/>cotizar y crear"| GW
+        RED -.->|"Broadcast<br/>Pub/Sub"| E1
+        RED -.->|"Broadcast<br/>Pub/Sub"| E2
+    end
+
+    style Publico fill:#F0F9FF,stroke:#0284C7,stroke-width:2px,color:#0C4A6E
+    style Docker fill:#F8FAFC,stroke:#475569,stroke-width:2px,color:#0F172A
+    style Core fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1.5px,color:#0F172A
+    style Data fill:#F8FAFC,stroke:#E2E8F0,stroke-width:1px,color:#0F172A
+    style Tiendas fill:#FFFFFF,stroke:#CBD5E1,stroke-width:1.5px,color:#0F172A
+    style T1 fill:#ECFEFF,stroke:#0891B2,stroke-width:1.5px,color:#164E63
+    style T2 fill:#ECFEFF,stroke:#0891B2,stroke-width:1.5px,color:#164E63
+
+    classDef user fill:#FEF3C7,stroke:#D97706,stroke-width:2px,color:#78350F
+    classDef public fill:#DBEAFE,stroke:#1D4ED8,stroke-width:2px,color:#1E3A8A
+    classDef tunnel fill:#EDE9FE,stroke:#6D28D9,stroke-width:2px,color:#4C1D95
+    classDef gateway fill:#FCE7F3,stroke:#BE185D,stroke-width:2px,color:#831843
+    classDef central fill:#DCFCE7,stroke:#15803D,stroke-width:2px,color:#14532D
+    classDef db fill:#F3E8FF,stroke:#7E22CE,stroke-width:2px,color:#581C87
+    classDef redis fill:#FFEDD5,stroke:#C2410C,stroke-width:2px,color:#7C2D12
+    classDef store fill:#CFFAFE,stroke:#0E7490,stroke-width:2px,color:#164E63
+    classDef sqlite fill:#E2E8F0,stroke:#475569,stroke-width:2px,color:#1E293B
+
+    class C user
+    class V public
+    class T tunnel
+    class GW gateway
+    class CEN central
+    class PG db
+    class RED redis
+    class E1,E2 store
+    class DB1,DB2 sqlite
