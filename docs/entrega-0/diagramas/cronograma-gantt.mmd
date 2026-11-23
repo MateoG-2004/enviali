@@ -1,0 +1,38 @@
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, Noto Sans, sans-serif', 'fontSize': '13px', 'primaryColor': '#2563EB', 'primaryTextColor': '#0F172A', 'primaryBorderColor': '#1D4ED8', 'lineColor': '#475569', 'sectionBkgColor': '#F8FAFC', 'altSectionBkgColor': '#EFF6FF', 'sectionBkgColor2': '#F1F5F9', 'gridColor': '#CBD5E1', 'taskBkgColor': '#2563EB', 'taskBorderColor': '#1E40AF', 'taskTextColor': '#FFFFFF', 'taskTextDarkColor': '#0F172A', 'taskTextOutsideColor': '#0F172A', 'taskTextClickableColor': '#0F172A', 'activeTaskBkgColor': '#0D9488', 'activeTaskBorderColor': '#0F766E', 'critBkgColor': '#DC2626', 'critBorderColor': '#991B1B', 'doneTaskBkgColor': '#475569', 'doneTaskBorderColor': '#334155', 'titleColor': '#0F172A'}, 'gantt': {'titleTopMargin': 20, 'barHeight': 26, 'barGap': 7, 'topPadding': 55, 'leftPadding': 240, 'rightPadding': 220, 'gridLineStartPadding': 35, 'fontSize': 12, 'sectionFontSize': 13, 'numberSectionStyles': 2}}}%%
+gantt
+    title Cronograma de 15 Semanas — Enviali (Sprints 1–6 y Entregas 0–6)
+    dateFormat YYYY-MM-DD
+    axisFormat %d/%m
+    tickInterval 1week
+    todayMarker off
+
+    section Sprint 1 · M1 Arquitectura (Sem 1-2)
+    Sem 1 · Plan de proyecto, GitHub Flow e Issues (Entrega 0)              :active, s1_e0, 2026-08-31, 7d
+    Entrega 0 [v0-plan-proyecto]                                            :milestone, m0, 2026-09-07, 0d
+    Sem 2 · Modelo 4+1 de Kruchten y Topología física (Entrega 1)           :active, s1_e1, 2026-09-07, 7d
+    Entrega 1 [v1-arquitectura]                                             :milestone, m1, 2026-09-14, 0d
+
+    section Sprint 2 · M2 Infraestructura (Sem 3-4)
+    Sem 3-4 · Docker Compose (enviali-net), Central + PostgreSQL            :s2_cen, 2026-09-14, 14d
+    Sem 3-4 · Nodos Tienda 1 y 2 (SQLite) + Portal Vercel Hobby             :s2_tie, 2026-09-14, 14d
+    Entrega 2 [v2-infraestructura]                                          :milestone, m2, 2026-09-28, 0d
+
+    section Sprint 3 · M3 Comunicación (Sem 5-7)
+    Sem 5-6 · REST Cotización Volumétrica/Zonal y Redis Pub/Sub             :s3_com, 2026-09-28, 14d
+    Sem 6-7 · Sync Asíncrona y Control Optimista (version -> HTTP 409)      :s3_con, 2026-10-05, 14d
+    Entrega 3 [v3-comunicacion]                                             :milestone, m3, 2026-10-19, 0d
+
+    section Sprint 4 · M4 Middleware (Sem 8-10)
+    Sem 8-9 · Contratos OpenAPI/Swagger y API Gateway Nginx                 :s4_gw, 2026-10-19, 14d
+    Sem 9-10 · Service Registry Dinámico Redis (TTL y Healthcheck)          :s4_sr, 2026-10-26, 14d
+    Entrega 4 [v4-middleware]                                               :milestone, m4, 2026-11-09, 0d
+
+    section Sprint 5 · M5 Seguridad (Sem 11-13)
+    Sem 11-12 · JWT (TIENDA/CHOFER), OTP/PIN 4 dígitos y HTTPS/TLS          :crit, s5_sec, 2026-11-09, 14d
+    Sem 12-13 · Failover sin SPOF (Tracking Directo) e Informe Amenazas     :crit, s5_fail, 2026-11-16, 14d
+    Entrega 5 [v5-seguridad]                                                :milestone, m5, 2026-11-30, 0d
+
+    section Sprint 6 · M6 Escalabilidad y Cierre (Sem 14-15)
+    Sem 14 · Circuit Breaker, Retry/Caché Redis y Nginx (--scale central=3) :crit, s6_esc, 2026-11-30, 7d
+    Sem 15 · Pruebas de Carga Locust, Cloudflared E2E y Demo Final          :crit, s6_demo, 2026-12-07, 7d
+    Entrega 6 [v6-final]                                                    :milestone, m6, 2026-12-14, 0d
