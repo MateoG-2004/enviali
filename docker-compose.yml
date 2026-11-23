@@ -1,0 +1,36 @@
+services:
+  postgres-central:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-enviali}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-enviali_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-enviali_central}
+    volumes:
+      - postgres_central_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-enviali} -d ${POSTGRES_DB:-enviali_central}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - enviali-net
+
+  central:
+    build: ./services/central
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-enviali}:${POSTGRES_PASSWORD:-enviali_dev}@postgres-central:5432/${POSTGRES_DB:-enviali_central}
+    ports:
+      - "${CENTRAL_PORT:-8000}:8000"
+    depends_on:
+      postgres-central:
+        condition: service_healthy
+    networks:
+      - enviali-net
+
+volumes:
+  postgres_central_data:
+
+networks:
+  enviali-net:
+    name: enviali-net
+    driver: bridge
