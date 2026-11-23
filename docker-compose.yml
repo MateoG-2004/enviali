@@ -27,8 +27,40 @@ services:
     networks:
       - enviali-net
 
+  tienda-1:
+    build: ./services/ecommerce
+    image: enviali-ecommerce:local
+    environment:
+      STORE_ID: tienda-1
+      STORE_NAME: "Tienda 1 - Indumentaria"
+      STORE_RUBRO: indumentaria
+      DB_PATH: /data/tienda.db
+    ports:
+      - "${TIENDA1_PORT:-8001}:8000"
+    volumes:
+      - tienda1_data:/data
+    networks:
+      - enviali-net
+
+  tienda-2:
+    build: ./services/ecommerce
+    image: enviali-ecommerce:local
+    environment:
+      STORE_ID: tienda-2
+      STORE_NAME: "Tienda 2 - Alimentos"
+      STORE_RUBRO: alimentos
+      DB_PATH: /data/tienda.db
+    ports:
+      - "${TIENDA2_PORT:-8002}:8000"
+    volumes:
+      - tienda2_data:/data
+    networks:
+      - enviali-net
+
 volumes:
   postgres_central_data:
+  tienda1_data:
+  tienda2_data:
 
 networks:
   enviali-net:
