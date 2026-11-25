@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Enviali — Portal de Infraestructura</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <hgroup>
+        <h1>Enviali — Estado de Nodos Distribuidos</h1>
+        <p>Módulo 2 · Arquitectura Distribuida (Microservicios autónomos con bases aisladas)</p>
+      </hgroup>
+      <button
+        type="button"
+        hx-get="/partials/nodos"
+        hx-target="#nodos-panel"
+        hx-swap="innerHTML"
+      >
+        Actualizar estado
+      </button>
+    </header>
+
+    <section id="nodos-panel">
+      {% include "_nodos.html" %}
+    </section>
+  </main>
+</body>
+</html>

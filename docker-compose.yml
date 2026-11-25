@@ -57,6 +57,17 @@ services:
     networks:
       - enviali-net
 
+  portal-web:
+    build: ./portal_web
+    environment:
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      TIENDA1_API_URL: ${TIENDA1_API_URL:-http://tienda-1:8000}
+      TIENDA2_API_URL: ${TIENDA2_API_URL:-http://tienda-2:8000}
+    ports:
+      - "${PORTAL_PORT:-8080}:8000"
+    networks:
+      - enviali-net
+
 volumes:
   postgres_central_data:
   tienda1_data:
