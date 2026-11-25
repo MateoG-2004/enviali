@@ -1,0 +1,40 @@
+<article>
+  <header>
+    <strong>Nodos operativos: {{ up_count }} / {{ total_count }}</strong>
+    <small> · Última consulta: {{ checked_at }} · Host portal: <code>{{ portal_hostname }}</code></small>
+  </header>
+  <table>
+    <thead>
+      <tr>
+        <th>Nodo</th>
+        <th>Rol</th>
+        <th>Estado</th>
+        <th>Hostname</th>
+        <th>Motor BD</th>
+        <th>Registros</th>
+        <th>Latencia</th>
+        <th>Detalle</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for nodo in nodos %}
+      <tr>
+        <td><strong>{{ nodo.label }}</strong></td>
+        <td>{{ nodo.role }}</td>
+        <td>
+          {% if nodo.status == "UP" %}
+          <mark>UP</mark>
+          {% else %}
+          <ins>DOWN</ins>
+          {% endif %}
+        </td>
+        <td><code>{{ nodo.hostname }}</code></td>
+        <td>{{ nodo.db_engine }}</td>
+        <td>{{ nodo.records }}</td>
+        <td>{{ nodo.latency_ms }} ms</td>
+        <td><small>{{ nodo.detail }}</small></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
