@@ -15,10 +15,22 @@ services:
     networks:
       - enviali-net
 
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - enviali-net
+
   central:
     build: ./services/central
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-enviali}:${POSTGRES_PASSWORD:-enviali_dev}@postgres-central:5432/${POSTGRES_DB:-enviali_central}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
     ports:
       - "${CENTRAL_PORT:-8000}:8000"
     depends_on:
@@ -35,6 +47,9 @@ services:
       STORE_NAME: "Tienda 1 - Indumentaria"
       STORE_RUBRO: indumentaria
       DB_PATH: /data/tienda.db
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
     ports:
       - "${TIENDA1_PORT:-8001}:8000"
     volumes:
@@ -50,6 +65,9 @@ services:
       STORE_NAME: "Tienda 2 - Alimentos"
       STORE_RUBRO: alimentos
       DB_PATH: /data/tienda.db
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
     ports:
       - "${TIENDA2_PORT:-8002}:8000"
     volumes:
