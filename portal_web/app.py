@@ -1,4 +1,4 @@
-"""Portal Web Público de Enviali (Módulo 2 — FastAPI + Jinja2 + HTMX)."""
+"""Portal Web Público de Enviali (Módulo 2 + Módulo 3 — FastAPI + Jinja2 + HTMX)."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -9,7 +9,7 @@ from pathlib import Path
 import socket
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 import httpx
@@ -31,10 +31,11 @@ class NodeSpec:
 
 
 NODE_SPECS: tuple[NodeSpec, ...] = (
-    NodeSpec("central", "Nodo Central", "Tarifas y coordinación", "CENTRAL_API_URL", "http://central:8000", "tarifas_count", "tarifas"),
+    NodeSpec("central", "Nodo Central", "Tarifas, Envíos y Pub/Sub", "CENTRAL_API_URL", "http://central:8000", "tarifas_count", "tarifas"),
     NodeSpec("tienda-1", "Tienda 1", "E-commerce Indumentaria", "TIENDA1_API_URL", "http://tienda-1:8000", "productos_count", "productos"),
     NodeSpec("tienda-2", "Tienda 2", "E-commerce Alimentos", "TIENDA2_API_URL", "http://tienda-2:8000", "productos_count", "productos"),
 )
+NODE_MAP: dict[str, NodeSpec] = {spec.node_id: spec for spec in NODE_SPECS}
 
 
 def _node_url(spec: NodeSpec) -> str:
@@ -103,6 +104,47 @@ async def collect_nodes_status(client: httpx.AsyncClient) -> dict[str, object]:
     }
 
 
+async def _patch_estado(
+    client: httpx.AsyncClient,
+    central_url: str,
+    tracking_code: str,
+    nuevo_estado: str,
+    version_esperada: int,
+    actor_rol: str,
+    ultima_ubicacion: str | None = None,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "nuevo_estado": nuevo_estado,
+        "version_esperada": version_esperada,
+        "actor_rol": actor_rol,
+    }
+    if ultima_ubicacion:
+        body["ultima_ubicacion"] = ultima_ubicacion
+    try:
+        resp = await client.patch(f"{central_url}/api/v1/envios/{tracking_code}/estado", json=body)
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = {"detail": resp.text}
+        return {"actor": actor_rol, "status_code": resp.status_code, "payload": payload}
+    except httpx.HTTPError as exc:
+        return {"actor": actor_rol, "status_code": 503, "payload": {"detail": type(exc).__name__}}
+
+
+async def _fetch_json(client: httpx.AsyncClient, url: str) -> dict[str, object]:
+    try:
+        resp = await client.get(url)
+        if resp.status_code == 200:
+            return {"ok": True, "status_code": 200, "data": resp.json()}
+        try:
+            detail = resp.json().get("detail", f"HTTP {resp.status_code}")
+        except ValueError:
+            detail = f"HTTP {resp.status_code}"
+        return {"ok": False, "status_code": resp.status_code, "detail": detail}
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"ok": False, "status_code": 503, "detail": type(exc).__name__}
+
+
 def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
     """Construye la aplicación FastAPI SSR del Portal Web Público."""
     timeout_s = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "2.0"))
@@ -119,24 +161,149 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
             app_instance.state.http_client = managed_client
             yield
 
-    application = FastAPI(title="Enviali - Portal Web Público", version="0.2.0", lifespan=lifespan)
+    application = FastAPI(title="Enviali - Portal Web Público", version="0.3.0", lifespan=lifespan)
 
-    async def _render_context(request: Request) -> dict[str, object]:
+    async def _run_with_client(request: Request, fn):
         client: httpx.AsyncClient | None = getattr(request.app.state, "http_client", None)
         if client is not None:
-            return await collect_nodes_status(client)
+            return await fn(client)
         async with httpx.AsyncClient(timeout=timeout_s) as ephemeral_client:
-            return await collect_nodes_status(ephemeral_client)
+            return await fn(ephemeral_client)
 
     @application.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
-        context = await _render_context(request)
+        context = await _run_with_client(request, collect_nodes_status)
         return templates.TemplateResponse(request, "index.html", context)
 
     @application.get("/partials/nodos", response_class=HTMLResponse)
     async def partials_nodos(request: Request) -> HTMLResponse:
-        context = await _render_context(request)
+        context = await _run_with_client(request, collect_nodes_status)
         return templates.TemplateResponse(request, "_nodos.html", context)
+
+    @application.post("/acciones/checkout", response_class=HTMLResponse)
+    async def accion_checkout(
+        request: Request,
+        store_id: str = Form("tienda-1"),
+        producto_sku: str = Form(...),
+        cantidad: int = Form(1),
+        zona_codigo: int = Form(2),
+        comprador_email: str = Form(...),
+        direccion_destino: str = Form(...),
+    ) -> HTMLResponse:
+        spec = NODE_MAP.get(store_id, NODE_MAP["tienda-1"])
+        store_url = _node_url(spec)
+
+        async def _call(client: httpx.AsyncClient) -> dict[str, object]:
+            try:
+                resp = await client.post(
+                    f"{store_url}/checkout",
+                    json={
+                        "producto_sku": producto_sku.strip(),
+                        "cantidad": cantidad,
+                        "zona_codigo": zona_codigo,
+                        "comprador_email": comprador_email.strip(),
+                        "direccion_destino": direccion_destino.strip(),
+                    },
+                )
+                try:
+                    data = resp.json()
+                except ValueError:
+                    data = {"detail": resp.text}
+                if resp.status_code == 201:
+                    return {"ok": True, "kind": "checkout", "data": data}
+                return {"ok": False, "kind": "checkout", "status_code": resp.status_code, "detail": data.get("detail", data)}
+            except httpx.HTTPError as exc:
+                return {"ok": False, "kind": "checkout", "status_code": 503, "detail": type(exc).__name__}
+
+        result = await _run_with_client(request, _call)
+        return templates.TemplateResponse(request, "_resultado_m3.html", result)
+
+    @application.post("/acciones/avanzar-estado", response_class=HTMLResponse)
+    async def accion_avanzar_estado(
+        request: Request,
+        tracking_code: str = Form(...),
+        nuevo_estado: str = Form(...),
+        version_esperada: int = Form(...),
+        actor_rol: str = Form("OPERADOR"),
+        ultima_ubicacion: str = Form(""),
+    ) -> HTMLResponse:
+        central_url = _node_url(NODE_MAP["central"])
+        res = await _run_with_client(
+            request,
+            lambda client: _patch_estado(
+                client,
+                central_url,
+                tracking_code.strip(),
+                nuevo_estado.strip(),
+                version_esperada,
+                actor_rol.strip(),
+                ultima_ubicacion.strip() or None,
+            ),
+        )
+        ok = res["status_code"] == 200
+        context = {
+            "ok": ok,
+            "kind": "estado",
+            "status_code": res["status_code"],
+            "data": res["payload"] if ok else None,
+            "detail": None if ok else res["payload"].get("detail", res["payload"]),
+        }
+        return templates.TemplateResponse(request, "_resultado_m3.html", context)
+
+    @application.post("/acciones/probar-concurrencia", response_class=HTMLResponse)
+    async def accion_probar_concurrencia(
+        request: Request,
+        tracking_code: str = Form(...),
+        nuevo_estado: str = Form("DESPACHADO_TIENDA"),
+        version_esperada: int = Form(1),
+    ) -> HTMLResponse:
+        central_url = _node_url(NODE_MAP["central"])
+        code = tracking_code.strip()
+
+        async def _call(client: httpx.AsyncClient) -> list[dict[str, object]]:
+            return list(
+                await asyncio.gather(
+                    _patch_estado(client, central_url, code, nuevo_estado.strip(), version_esperada, "TIENDA", "Depósito Origen"),
+                    _patch_estado(client, central_url, code, nuevo_estado.strip(), version_esperada, "CHOFER", "Plataforma Carga"),
+                )
+            )
+
+        resultados = await _run_with_client(request, _call)
+        return templates.TemplateResponse(
+            request,
+            "_concurrencia.html",
+            {"tracking_code": code, "version_esperada": version_esperada, "resultados": resultados},
+        )
+
+    @application.get("/partials/tracking", response_class=HTMLResponse)
+    async def partials_tracking(
+        request: Request,
+        tracking_code: str = Query(...),
+        store_id: str = Query("tienda-1"),
+    ) -> HTMLResponse:
+        code = tracking_code.strip()
+        central_url = _node_url(NODE_MAP["central"])
+        spec = NODE_MAP.get(store_id, NODE_MAP["tienda-1"])
+        store_url = _node_url(spec)
+
+        async def _call(client: httpx.AsyncClient) -> tuple[dict[str, object], dict[str, object]]:
+            central_res, replica_res = await asyncio.gather(
+                _fetch_json(client, f"{central_url}/api/v1/envios/{code}"),
+                _fetch_json(client, f"{store_url}/replica/tracking/{code}"),
+            )
+            return central_res, replica_res
+
+        central_res, replica_res = await _run_with_client(request, _call)
+        return templates.TemplateResponse(
+            request,
+            "_tracking.html",
+            {
+                "tracking_code": code,
+                "store_label": spec.label,
+                "central_res": central_res,
+                "replica_res": replica_res,
+            },
+        )
 
     @application.get("/health")
     def health() -> dict[str, str]:
