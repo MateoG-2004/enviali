@@ -1,15 +1,16 @@
-"""Tests mínimos de aislamiento y operación para el servicio e-commerce."""
+"""Tests de aislamiento, checkout REST y replicación Pub/Sub para e-commerce."""
 
 from pathlib import Path
 import sys
 
 from fastapi.testclient import TestClient
+import httpx
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import Producto, create_app
+from app import Producto, apply_tracking_event, create_app
 
 
 def test_isolated_sqlite_per_store_and_idempotent_seed(tmp_path: Path) -> None:
@@ -77,3 +78,181 @@ def test_health_returns_503_when_db_fails(tmp_path: Path) -> None:
         resp = client.get("/health")
         assert resp.status_code == 503
         assert resp.json()["detail"] == "database unavailable"
+
+
+def test_checkout_sincrono_persiste_orden_y_replica_y_falla_503_si_cae_central(tmp_path: Path) -> None:
+    """Verifica POST /checkout contra Central mockeado y respuesta 503 ante caída de Central."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/cotizar":
+            return httpx.Response(200, json={"zona_codigo": 2, "costo_total": 4812.5, "peso_facturable_kg": 0.35})
+        if request.url.path == "/api/v1/envios":
+            return httpx.Response(
+                201,
+                json={
+                    "tracking_code": "ENV-TEST0001",
+                    "otp_pin": "4321",
+                    "estado": "CREADO",
+                    "version": 1,
+                    "costo_total": 4812.5,
+                    "ultima_ubicacion": "Depósito Tienda 1 - Indumentaria",
+                },
+            )
+        return httpx.Response(404)
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    app = create_app(
+        "tienda-1",
+        "Tienda 1 - Indumentaria",
+        "indumentaria",
+        str(tmp_path / "t1_checkout.db"),
+        central_api_url="http://central:8000",
+        http_client=mock_client,
+        enable_pubsub_worker=False,
+    )
+
+    with TestClient(app) as client:
+        prods = client.get("/productos")
+        assert prods.status_code == 200
+        assert len(prods.json()) == 2
+
+        chk = client.post(
+            "/checkout",
+            json={
+                "producto_sku": "IND-REM-001",
+                "cantidad": 1,
+                "zona_codigo": 2,
+                "comprador_email": "ana@example.com",
+                "direccion_destino": "Av. Colón 500, Córdoba",
+            },
+        )
+        assert chk.status_code == 201
+        body = chk.json()
+        assert body["tracking_code"] == "ENV-TEST0001"
+        assert body["costo_envio"] == 4812.5
+        assert body["version"] == 1
+
+        rep = client.get("/replica/tracking/ENV-TEST0001")
+        assert rep.status_code == 200
+        assert rep.json()["source"] == "sqlite_replica"
+        assert rep.json()["estado_actual"] == "CREADO"
+        assert rep.json()["version_central"] == 1
+
+    # Ahora simulando Central caído: checkout debe responder 503 sin tocar stock ni órdenes.
+    down_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: (_ for _ in ()).throw(httpx.ConnectError("down", request=req)))
+    )
+    app_down = create_app(
+        "tienda-1",
+        "Tienda 1 - Indumentaria",
+        "indumentaria",
+        str(tmp_path / "t1_down.db"),
+        central_api_url="http://central:8000",
+        http_client=down_client,
+        enable_pubsub_worker=False,
+    )
+    with TestClient(app_down) as client_down:
+        fail = client_down.post(
+            "/checkout",
+            json={
+                "producto_sku": "IND-REM-001",
+                "cantidad": 1,
+                "zona_codigo": 1,
+                "comprador_email": "ana@example.com",
+                "direccion_destino": "Av. Colón 500",
+            },
+        )
+        assert fail.status_code == 503
+        assert len(client_down.get("/ordenes").json()) == 0
+
+
+def test_apply_tracking_event_idempotencia_y_orden_causal(tmp_path: Path) -> None:
+    """Verifica filtrado por tienda, descarte de duplicados/obsoletos y avance monotónico."""
+    app = create_app(
+        "tienda-1",
+        "Tienda 1 - Indumentaria",
+        "indumentaria",
+        str(tmp_path / "t1_pubsub.db"),
+        enable_pubsub_worker=False,
+    )
+
+    with TestClient(app) as client:
+        sf = app.state.session_factory
+
+        # Evento de otra tienda: se ignora.
+        assert not apply_tracking_event(
+            sf,
+            "tienda-1",
+            {"event_id": "e0", "tienda_id": "tienda-2", "tracking_code": "ENV-OTRA", "estado": "CREADO", "version": 1},
+        )
+
+        # Llega versión 1 y luego versión 2.
+        assert apply_tracking_event(
+            sf,
+            "tienda-1",
+            {
+                "event_id": "e1",
+                "tienda_id": "tienda-1",
+                "tracking_code": "ENV-SYNC01",
+                "estado": "CREADO",
+                "version": 1,
+                "ultima_ubicacion": "Origen",
+            },
+        )
+        assert apply_tracking_event(
+            sf,
+            "tienda-1",
+            {
+                "event_id": "e2",
+                "tienda_id": "tienda-1",
+                "tracking_code": "ENV-SYNC01",
+                "estado": "DESPACHADO_TIENDA",
+                "version": 2,
+                "ultima_ubicacion": "Despacho Tienda 1",
+            },
+        )
+
+        # Duplicado de versión 2 o atrasado versión 1: descartados idempotentemente.
+        assert not apply_tracking_event(
+            sf,
+            "tienda-1",
+            {
+                "event_id": "e2-dup",
+                "tienda_id": "tienda-1",
+                "tracking_code": "ENV-SYNC01",
+                "estado": "DESPACHADO_TIENDA",
+                "version": 2,
+            },
+        )
+        assert not apply_tracking_event(
+            sf,
+            "tienda-1",
+            {
+                "event_id": "e1-old",
+                "tienda_id": "tienda-1",
+                "tracking_code": "ENV-SYNC01",
+                "estado": "CREADO",
+                "version": 1,
+            },
+        )
+
+        # Llega versión 3: avanza correctamente.
+        assert apply_tracking_event(
+            sf,
+            "tienda-1",
+            {
+                "event_id": "e3",
+                "tienda_id": "tienda-1",
+                "tracking_code": "ENV-SYNC01",
+                "estado": "EN_TRANSITO",
+                "version": 3,
+                "ultima_ubicacion": "En Camino Córdoba",
+            },
+        )
+
+        rep = client.get("/replica/tracking/ENV-SYNC01")
+        assert rep.status_code == 200
+        data = rep.json()
+        assert data["estado_actual"] == "EN_TRANSITO"
+        assert data["version_central"] == 3
+        assert data["ultimo_event_id"] == "e3"
