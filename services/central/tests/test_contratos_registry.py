@@ -132,10 +132,12 @@ def test_openapi_contract_and_strict_422_validation(tmp_path: Path) -> None:
     for path in ("/health/live", "/health/ready", "/api/v1/cotizar", "/api/v1/envios", "/api/v1/registry"):
         assert path in schema["paths"]
 
-    contract_file = Path(__file__).resolve().parents[3] / "contracts" / "central-openapi.json"
-    if contract_file.exists():
-        expected = json.loads(contract_file.read_text(encoding="utf-8"))
-        assert schema == expected
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 3:
+        contract_file = parents[3] / "contracts" / "central-openapi.json"
+        if contract_file.exists():
+            expected = json.loads(contract_file.read_text(encoding="utf-8"))
+            assert schema == expected
 
     with TestClient(app) as client:
         bad = client.post(
