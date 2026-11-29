@@ -11,10 +11,10 @@ Enviali es una plataforma distribuida para centralizar la cotización de envíos
 
 ## Integrantes y Roles
 
-| Integrante | Legajo | Rol en Sprint 2 (M2) | Rotación Lead / Reviewer |
+| Integrante | Legajo | Rol en Sprint 3 (M3) | Rotación Lead / Reviewer |
 |---|---|---|---|
-| **Mateo Agustin Gomes** | `177320` | Lead Developer (M2) | Lead en M2, M4 y M6 · Reviewer en M1, M3 y M5 |
-| **Guillermo Gabriel Gimenez** | `179794` | Reviewer / QA (M2) | Lead en M1, M3 y M5 · Reviewer en M2, M4 y M6 |
+| **Mateo Agustin Gomes** | `177320` | Reviewer / QA (M3) | Lead en M2, M4 y M6 · Reviewer en M1, M3 y M5 |
+| **Guillermo Gabriel Gimenez** | `179794` | Lead Developer (M3) | Lead en M1, M3 y M5 · Reviewer en M2, M4 y M6 |
 
 ---
 
@@ -22,11 +22,12 @@ Enviali es una plataforma distribuida para centralizar la cotización de envíos
 
 Toda la solución utiliza herramientas gratuitas (**\$0**) y un stack unificado en **Python + FastAPI**:
 
-- **Portal web público (`https://enviali.vercel.app`):** **FastAPI + Jinja2 + CSS por CDN + HTMX/JS mínimo** desplegado en **Vercel Hobby** (`Root Directory = portal_web`, HTTPS gratuito sin dominio `.com` pago). En M2 monitorea el estado en paralelo de los nodos distribuidos (`/`, `/partials/nodos`, `/health`); en M3–M6 orquestará cotización/despacho/chofer hacia Central y tracking hacia las réplicas locales de cada tienda.
+- **Portal web público (`https://enviali.vercel.app`):** **FastAPI + Jinja2 + CSS por CDN + HTMX/JS mínimo** desplegado en **Vercel Hobby** (`Root Directory = portal_web`, HTTPS gratuito sin dominio `.com` pago). Además del monitor M2 (`/`, `/partials/nodos`, `/health`), en M3 incorpora checkout REST síncrono, avance de estado, prueba de colisión concurrente (`409 Conflict`) y comparativa en vivo entre Central y las réplicas SQLite de cada tienda.
 - **Nodos distribuidos (Docker Compose — red `enviali-net`):**
-  - **Nodo Central (`central`):** API FastAPI (`services/central/`) + **PostgreSQL 16** (`postgres-central`, volumen `postgres_central_data`). En M2 expone `/health` y `/info` sobre `tarifas_zona`.
-  - **Nodos E-commerce (`tienda-1`, `tienda-2`):** Contenedores independientes (`services/ecommerce/`, imagen `enviali-ecommerce:local`) con **SQLite** local aislado por volumen (`tienda1_data`, `tienda2_data`) y sin dependencia (`depends_on`) respecto de `central`.
-  - **Evolución incremental (M3–M6):** **Redis** (`Pub/Sub` + caché + registro con TTL, desde M3/M4), **Nginx** como API Gateway / TLS autofirmado / balanceador (desde M4/M5/M6) y **Circuit Breaker + Retry + Locust** (M6).
+  - **Nodo Central (`central`):** API FastAPI (`services/central/`) + **PostgreSQL 16** (`postgres-central`, volumen `postgres_central_data`). Expone cotización (`/api/v1/cotizar`), alta/consulta de envíos (`/api/v1/envios`), transiciones con control optimista (`/api/v1/envios/{tracking_code}/estado` → `409 Conflict`) y publicación en Redis Pub/Sub.
+  - **Broker de mensajería (`redis`):** `redis:7-alpine` con canal `enviali:eventos:envios` para difusión asíncrona de estados hacia tiendas.
+  - **Nodos E-commerce (`tienda-1`, `tienda-2`):** Contenedores independientes (`services/ecommerce/`, imagen `enviali-ecommerce:local`) con **SQLite** local aislado por volumen (`tienda1_data`, `tienda2_data`), checkout síncrono contra Central (`POST /checkout`), worker `redis.asyncio` idempotente y consulta local `/replica/tracking/{tracking_code}` sin `depends_on` respecto de `central`.
+  - **Evolución incremental (M4–M6):** **Nginx** como API Gateway / TLS autofirmado / balanceador + Service Registry en Redis con TTL (M4–M6), **JWT + OTP/PIN** (M5) y **Circuit Breaker + Retry + Locust** (M6).
 - **Exposición pública en demos:** **Cloudflare Tunnel (`cloudflared`)** gratuito con HTTPS para conectar el portal en Vercel con los contenedores Docker locales sin contratar VPS ni dominio pago.
 
 ### Diagrama General del Sistema
@@ -79,23 +80,23 @@ flowchart LR
 | Sprint | Módulo | Entregable | Tag Oficial | Lead / Reviewer | Estado |
 |---|---|---|---|---|---|
 | **Sprint 1** (Sem 1–2) | M1: Arquitectura | Entrega 0 (Plan del proyecto) y Entrega 1 (Modelo 4+1, sin código) | [`v0-plan-proyecto`](https://github.com/MateoG-2004/enviali/releases/tag/v0-plan-proyecto) / [`v1-arquitectura`](https://github.com/MateoG-2004/enviali/releases/tag/v1-arquitectura) | Lead: G. Gimenez · QA: M. Gomes | **Completado** |
-| **Sprint 2** (Sem 3–4) | M2: Infraestructura | Entrega 2: Nodos separados en Docker Compose (`enviali-net`) + Portal en Vercel Hobby | `v2-infraestructura` | Lead: M. Gomes · QA: G. Gimenez | **En revisión** |
-| **Sprint 3** (Sem 5–7) | M3: Comunicación | Entrega 3: REST síncrono + Redis Pub/Sub + control optimista | `v3-comunicacion` | Lead: G. Gimenez · QA: M. Gomes | Pendiente |
+| **Sprint 2** (Sem 3–4) | M2: Infraestructura | Entrega 2: Nodos separados en Docker Compose (`enviali-net`) + Portal en Vercel Hobby | [`v2-infraestructura`](https://github.com/MateoG-2004/enviali/releases/tag/v2-infraestructura) | Lead: M. Gomes · QA: G. Gimenez | **Completado** |
+| **Sprint 3** (Sem 5–7) | M3: Comunicación | Entrega 3: REST síncrono + Redis Pub/Sub + control optimista | `v3-comunicacion` | Lead: G. Gimenez · QA: M. Gomes | **En revisión** |
 | **Sprint 4** (Sem 8–10) | M4: Middleware | Entrega 4: Contratos OpenAPI + API Gateway + Service Registry | `v4-middleware` | Lead: M. Gomes · QA: G. Gimenez | Pendiente |
 | **Sprint 5** (Sem 11–13) | M5: Seguridad | Entrega 5: JWT + OTP/PIN + HTTPS/TLS + Failover + Informe amenazas | `v5-seguridad` | Lead: G. Gimenez · QA: M. Gomes | Pendiente |
 | **Sprint 6** (Sem 14–15) | M6: Escalabilidad | Entrega 6: Circuit Breaker + Retry/Caché + Escalado + Locust + Demo | `v6-final` | Lead: M. Gomes · QA: G. Gimenez | Pendiente |
 
 ---
 
-## Cómo Levantar el Entorno Localmente (Paso a Paso · Sprint 2)
+## Cómo Levantar el Entorno Localmente (Paso a Paso · Sprint 3)
 
-> **Estado actual (Sprint 2 — Módulo 2 `v2-infraestructura`):** Sistema ejecutable bajo modelo **Distribuido → Microservicios** con **5 contenedores autónomos** (`postgres-central`, `central`, `tienda-1`, `tienda-2`, `portal-web`) sobre la red bridge `enviali-net`.
+> **Estado actual (Sprint 3 — Módulo 3 `v3-comunicacion`):** Sistema ejecutable bajo modelo **Distribuido → Microservicios** con **6 contenedores autónomos** (`postgres-central`, `redis`, `central`, `tienda-1`, `tienda-2`, `portal-web`) sobre la red bridge `enviali-net`.
 
 ### Prerrequisitos
-- **Docker** y **Docker Compose** (plugin `docker compose`, probado en `Docker 29.9.2` + `Docker Compose 5.6.1`)
+- **Docker** y **Docker Compose** (plugin `docker compose`, probado en `Docker 29.1.3` / `29.9.2` + `Docker Compose 2.40.3` / `5.6.1`)
 - **Cloudflare Tunnel (`cloudflared`)** *(opcional, solo si se desea exponer nodos locales con HTTPS hacia Vercel Hobby durante una demo pública)*
 
-### 1. Clonar, configurar variables y levantar los 5 contenedores
+### 1. Clonar, configurar variables y levantar los 6 contenedores
 
 ```bash
 # 1. Clonar el repositorio
@@ -106,20 +107,21 @@ cd enviali
 cp .env.example .env
 # Nota: si el puerto 8080 está ocupado en tu equipo, definí PORTAL_PORT=8081 en .env
 
-# 3. Validar configuración, construir imágenes y levantar los nodos en segundo plano
+# 3. Validar configuración, construir imágenes y levantar los nodos desde cero
 docker compose config --quiet
-docker compose up --build -d
+docker compose down -v && docker compose up --build -d
 docker compose ps
 ```
 
-### 2. Verificar los endpoints de cada nodo (`HTTP 200`)
+### 2. Verificar los endpoints y servicios de cada nodo (`HTTP 200`)
 
-| Servicio | Puerto local | Endpoints | Qué valida |
+| Servicio | Puerto local | Endpoints principales | Qué valida |
 |---|---|---|---|
-| **Central (`central`)** | `8000` | `http://localhost:8000/health` y `/info` | Conexión real a PostgreSQL (`tarifas_count: 3`), `hostname` único |
-| **Tienda 1 (`tienda-1`)** | `8001` | `http://localhost:8001/health` y `/info` | SQLite aislado (`/data/tienda.db`, `rubro: "indumentaria"`, `productos_count: 2`) |
-| **Tienda 2 (`tienda-2`)** | `8002` | `http://localhost:8002/health` y `/info` | SQLite aislado (`/data/tienda.db`, `rubro: "alimentos"`, `productos_count: 2`) |
-| **Portal Web (`portal-web`)** | `8080` *(o `PORTAL_PORT`)* | `http://localhost:8080/`, `/partials/nodos` y `/health` | Vista SSR + HTMX mostrando `Nodos operativos: 3 / 3` en estado `UP` |
+| **Central (`central`)** | `8000` | `/health`, `/info`, `POST /api/v1/cotizar`, `POST /api/v1/envios`, `PATCH /api/v1/envios/{code}/estado` | PostgreSQL (`tarifas_count: 3`), cálculo volumétrico/zonal, control optimista (`409`) y publicación Redis Pub/Sub |
+| **Redis (`redis`)** | Interno `6379` | Healthcheck `redis-cli ping` | Broker Pub/Sub canal `enviali:eventos:envios` (`healthy`) |
+| **Tienda 1 (`tienda-1`)** | `8001` | `/health`, `/productos`, `POST /checkout`, `/ordenes`, `/replica/tracking/{code}` | SQLite aislado (`/data/tienda.db`), checkout REST síncrono (`503` si cae Central) y worker `redis.asyncio` |
+| **Tienda 2 (`tienda-2`)** | `8002` | `/health`, `/productos`, `POST /checkout`, `/ordenes`, `/replica/tracking/{code}` | SQLite aislado (`alimentos`), filtrado por `tienda_id` |
+| **Portal Web (`portal-web`)** | `8080` *(o `PORTAL_PORT`)* | `/`, `/partials/nodos`, `/acciones/*`, `/partials/tracking`, `/health` | Monitor `3 / 3 UP` + checkout, colisión `409` en 1 clic y comparativa Central vs. SQLite |
 
 ```bash
 curl -fsS http://localhost:8000/health
@@ -128,29 +130,41 @@ curl -fsS http://localhost:8002/health
 curl -fsS http://localhost:8080/health
 ```
 
-### 3. Prueba física de autonomía e independencia entre nodos
+### 3. Flujo M3 completo: Checkout síncrono, colisión `409`, Pub/Sub y resiliencia
+
+Desde `http://localhost:8080` *(o el puerto definido en `PORTAL_PORT`)* podés ejecutar todo el flujo en interfaz web, o reproducirlo por CLI:
 
 ```bash
-# Detener únicamente el Nodo Central
+# 1. Checkout síncrono en Tienda 1 (cotiza y registra envío v=1 en Central + OrdenLocal y réplica en SQLite)
+curl -fsS -X POST http://localhost:8001/checkout \
+  -H "Content-Type: application/json" \
+  -d '{"producto_sku":"IND-REM-001","cantidad":2,"zona_codigo":2,"comprador_email":"demo@enviali.test","direccion_destino":"Av. Colon 1200"}'
+
+# 2. Desde el portal web, usar "Disparar colisión concurrente" sobre el tracking_code obtenido
+#    (envía 2 PATCH simultáneos con version_esperada=1 -> 1 gana 200 OK y v=2; el otro recibe 409 Conflict)
+
+# 3. Verificar sincronización asíncrona por Redis Pub/Sub en Tienda 1 y aislamiento en Tienda 2
+curl -fsS http://localhost:8001/replica/tracking/<TRACKING_CODE>
+curl -i -sS http://localhost:8002/replica/tracking/<TRACKING_CODE>   # HTTP 404
+
+# 4. Detener Central y confirmar que Tienda 1 sigue respondiendo el tracking desde su réplica SQLite
 docker compose stop central
-
-# Confirmar que Central cae, pero Tienda 1, Tienda 2 y Portal Web siguen respondiendo 200 OK (2 / 3 nodos UP)
 curl -sS -m 3 http://localhost:8000/health || echo "Central detenido como se esperaba"
-curl -fsS http://localhost:8001/health
+curl -fsS http://localhost:8001/replica/tracking/<TRACKING_CODE>
 curl -fsS http://localhost:8002/health
-curl -fsS -o /dev/null -w "Portal GET /: HTTP %{http_code}\n" http://localhost:8080/
-
-# Recuperar el Nodo Central y confirmar vuelta a 3 / 3
 docker compose start central
 ```
 
-### 4. Ejecutar pruebas automatizadas (`pytest`) y apagar limpiamente
+### 4. Ejecutar pruebas automatizadas (`pytest`, `18 passed`) y apagar limpiamente
 
 ```bash
-# Ejecutar tests unitarios e integración dentro de cada servicio (9 passed en total)
+# Ejecutar todas las suites dentro de cada servicio (7 + 5 + 6 = 18 passed)
 docker compose exec -T central python -m pytest -v
 docker compose exec -T tienda-1 python -m pytest -v
 docker compose exec -T portal-web python -m pytest -v
+
+# Reproducir específicamente la prueba de colisión concurrente (HTTP 409 Conflict)
+docker compose exec -T central python -m pytest -v -s tests/test_concurrencia.py
 
 # Detener los contenedores conservando volúmenes locales (agregar -v para reiniciar BDs desde cero)
 docker compose down
@@ -175,6 +189,8 @@ docker compose down
   - **Infografía descriptiva y técnica:** [`docs/entrega-1/infografia-enviali.png`](docs/entrega-1/infografia-enviali.png)
 - **Entrega 2 — Arquitectura de Infraestructura (Módulo 2):** [`docs/entrega-2/`](docs/entrega-2/)
   - **Informe técnico y evidencia reproducible M2:** [`docs/entrega-2/informe-infraestructura.md`](docs/entrega-2/informe-infraestructura.md)
+- **Entrega 3 — Comunicación y Sincronización (Módulo 3):** [`docs/entrega-3/`](docs/entrega-3/)
+  - **Informe de comunicación, concurrencia y evidencias M3:** [`docs/entrega-3/informe-comunicacion.md`](docs/entrega-3/informe-comunicacion.md)
 - **Portal Web Público (Vercel Hobby):** https://enviali.vercel.app
 - **Tablero Scrum (GitHub Projects):** [Kanban/Scrum Enviali](https://github.com/users/MateoG-2004/projects/1)
 
