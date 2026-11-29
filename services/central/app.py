@@ -1,7 +1,8 @@
-"""Servicio FastAPI del Nodo Central de Enviali (Módulo 2 + Módulo 3 Comunicación)."""
+"""Servicio FastAPI del Nodo Central de Enviali (Módulos 2, 3 y 4 Middleware)."""
 
+import asyncio
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
@@ -15,6 +16,7 @@ import uuid
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 import redis
+import redis.asyncio as redis_async
 from redis.exceptions import RedisError
 from sqlalchemy import (
     DateTime,
@@ -33,6 +35,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 logger = logging.getLogger("enviali.central")
 
+SERVICE_VERSION = "0.4.0"
+
 TRANSICIONES_VALIDAS: dict[str, set[str]] = {
     "CREADO": {"DESPACHADO_TIENDA"},
     "DESPACHADO_TIENDA": {"EN_TRANSITO"},
@@ -40,6 +44,13 @@ TRANSICIONES_VALIDAS: dict[str, set[str]] = {
     "ENTREGADO": set(),
 }
 ESTADOS_VALIDOS: frozenset[str] = frozenset(TRANSICIONES_VALIDAS.keys())
+
+OPENAPI_TAGS = [
+    {"name": "Health", "description": "Sondas de liveness, readiness y estado del nodo."},
+    {"name": "Tarifas", "description": "Cotización volumétrica y zonal síncrona."},
+    {"name": "Envíos", "description": "Alta, consulta y transición optimista de envíos."},
+    {"name": "Service Registry", "description": "Descubrimiento dinámico de instancias en Redis."},
+]
 
 
 class Base(DeclarativeBase):
@@ -139,6 +150,132 @@ class EstadoUpdateRequest(BaseModel):
     observacion: str = Field(default="", max_length=240)
 
 
+class HealthLiveResponse(BaseModel):
+    """Respuesta liviana de liveness sin consultar dependencias externas."""
+
+    status: str
+    service: str
+    hostname: str
+
+
+class HealthResponse(BaseModel):
+    """Respuesta de salud y readiness con verificación real de PostgreSQL."""
+
+    status: str
+    service: str
+    hostname: str
+    db_engine: str
+    tarifas_count: int
+    envios_count: int
+
+
+class InfoResponse(BaseModel):
+    """Metadata arquitectónica y versión del contrato del Nodo Central."""
+
+    service: str
+    role: str
+    execution_model: str
+    hostname: str
+    db_engine: str
+    network: str
+    version: str = SERVICE_VERSION
+
+
+class CotizacionResponse(BaseModel):
+    """Resultado formal de cotización volumétrica y zonal."""
+
+    zona_codigo: int
+    nombre_zona: str
+    peso_real_kg: float
+    peso_volumetrico_kg: float
+    peso_facturable_kg: float
+    tarifa_base: float
+    multiplicador: float
+    precio_por_kg: float
+    costo_total: float
+
+
+class EnvioResponse(BaseModel):
+    """Representación pública de un envío registrado en Central."""
+
+    id: int
+    tracking_code: str
+    tienda_id: str
+    orden_externa_id: str
+    zona_codigo: int
+    peso_real_kg: float
+    peso_volumetrico_kg: float
+    peso_facturable_kg: float
+    costo_total: float
+    estado: str
+    ultima_ubicacion: str
+    version: int
+    created_at: str
+    updated_at: str
+
+
+class EnvioCreateResponse(EnvioResponse):
+    """Respuesta de alta de envío con OTP generado y confirmación Pub/Sub."""
+
+    otp_pin: str
+    evento_publicado: bool
+
+
+class EnvioUpdateResponse(EnvioResponse):
+    """Respuesta de transición de estado con confirmación Pub/Sub."""
+
+    evento_publicado: bool
+
+
+class HistorialItemResponse(BaseModel):
+    """Entrada individual de la bitácora de transiciones de estado."""
+
+    estado_anterior: str | None
+    estado_nuevo: str
+    version_resultante: int
+    actor_rol: str
+    observacion: str
+    timestamp: str
+
+
+class EnvioDetalleResponse(EnvioResponse):
+    """Detalle de envío incluyendo historial completo de estados."""
+
+    historial: list[HistorialItemResponse]
+
+
+class RegistryInstanceResponse(BaseModel):
+    """Instancia activa descubierta en el Service Registry de Redis."""
+
+    service: str
+    instance_id: str
+    url: str
+    gateway_path: str
+    docs_url: str
+    status: str
+    version: str
+    metadata: dict[str, object] = Field(default_factory=dict)
+    registered_at: str
+    last_heartbeat: str
+    ttl_seconds: int
+
+
+class RegistryListResponse(BaseModel):
+    """Listado global de instancias activas en el Service Registry."""
+
+    source: str
+    total: int
+    services: list[RegistryInstanceResponse]
+
+
+class ServiceDiscoveryResponse(BaseModel):
+    """Instancias activas descubiertas para un nombre de servicio específico."""
+
+    service: str
+    total: int
+    instances: list[RegistryInstanceResponse]
+
+
 def _calcular_cotizacion(
     tarifa: TarifaZona,
     largo_cm: Decimal,
@@ -210,10 +347,32 @@ def _build_redis_publisher(redis_url: str | None, channel: str) -> Callable[[dic
     return _publish
 
 
+async def _scan_registry(client: object, pattern: str) -> list[dict[str, object]]:
+    """Escanea claves del Service Registry en Redis sin bloquear el servidor."""
+    instances: list[dict[str, object]] = []
+    async for key in client.scan_iter(match=pattern):
+        raw_value = await client.get(key)
+        if not isinstance(raw_value, str):
+            continue
+        try:
+            data = json.loads(raw_value)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        ttl_val = await client.ttl(key)
+        data["ttl_seconds"] = max(int(ttl_val), 0) if ttl_val is not None else 0
+        instances.append(data)
+    instances.sort(key=lambda item: (str(item.get("service", "")), str(item.get("instance_id", ""))))
+    return instances
+
+
 def create_app(
     database_url: str | None = None,
     redis_url: str | None = None,
     publisher: Callable[[dict[str, object]], bool] | None = None,
+    enable_registry_heartbeat: bool | None = None,
+    registry_client: object | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI del Nodo Central conectada a su BD aislada."""
     url = database_url or os.getenv("DATABASE_URL", "sqlite:///./central_local.db")
@@ -224,6 +383,60 @@ def create_app(
     resolved_redis_url = redis_url if redis_url is not None else os.getenv("REDIS_URL", "").strip()
     resolved_channel = os.getenv("REDIS_CHANNEL", "enviali:eventos:envios").strip() or "enviali:eventos:envios"
     publish_event = publisher or _build_redis_publisher(resolved_redis_url, resolved_channel)
+    ttl_seconds = max(int(os.getenv("REGISTRY_TTL_SECONDS", "15")), 3)
+    heartbeat_seconds = max(int(os.getenv("REGISTRY_HEARTBEAT_SECONDS", "5")), 1)
+    advertise_url = os.getenv("SERVICE_ADVERTISE_URL", "http://central:8000").strip() or "http://central:8000"
+    run_registry = bool(resolved_redis_url) if enable_registry_heartbeat is None else enable_registry_heartbeat
+
+    def _check_db_ready() -> tuple[int, int]:
+        with session_factory() as session:
+            session.execute(text("SELECT 1"))
+            tarifas_count = session.scalar(select(func.count()).select_from(TarifaZona)) or 0
+            envios_count = session.scalar(select(func.count()).select_from(Envio)) or 0
+        return tarifas_count, envios_count
+
+    async def _registry_loop(instance_id: str, reg_key: str) -> None:
+        registered_at = datetime.now(timezone.utc).isoformat()
+        while True:
+            client = None
+            try:
+                try:
+                    await asyncio.to_thread(_check_db_ready)
+                    is_ready = True
+                except SQLAlchemyError:
+                    is_ready = False
+
+                client = redis_async.from_url(
+                    resolved_redis_url,
+                    decode_responses=True,
+                    socket_connect_timeout=1.5,
+                    socket_timeout=1.5,
+                )
+                if is_ready:
+                    payload = {
+                        "service": "central",
+                        "instance_id": instance_id,
+                        "url": advertise_url,
+                        "gateway_path": "/api/v1",
+                        "docs_url": "/docs",
+                        "status": "ready",
+                        "version": SERVICE_VERSION,
+                        "metadata": {"role": "central-core"},
+                        "registered_at": registered_at,
+                        "last_heartbeat": datetime.now(timezone.utc).isoformat(),
+                    }
+                    await client.set(reg_key, json.dumps(payload), ex=ttl_seconds)
+                else:
+                    await client.delete(reg_key)
+            except asyncio.CancelledError:
+                raise
+            except (RedisError, OSError) as exc:
+                logger.warning("Heartbeat Service Registry (central) omitido: %s", exc)
+            finally:
+                if client is not None:
+                    with suppress(Exception):
+                        await client.aclose()
+            await asyncio.sleep(heartbeat_seconds)
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
@@ -244,20 +457,73 @@ def create_app(
             if faltantes:
                 session.add_all(faltantes)
                 session.commit()
-        yield
-        engine.dispose()
 
-    application = FastAPI(title="Enviali - Nodo Central", version="0.3.0", lifespan=lifespan)
+        instance_id = socket.gethostname()
+        reg_key = f"enviali:registry:central:{instance_id}"
+        registry_task: asyncio.Task[None] | None = None
+        if run_registry and resolved_redis_url:
+            registry_task = asyncio.create_task(_registry_loop(instance_id, reg_key))
+
+        try:
+            yield
+        finally:
+            if registry_task is not None:
+                registry_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await registry_task
+                if resolved_redis_url:
+                    cleanup_client = redis_async.from_url(
+                        resolved_redis_url,
+                        decode_responses=True,
+                        socket_connect_timeout=1.0,
+                        socket_timeout=1.0,
+                    )
+                    with suppress(Exception):
+                        await cleanup_client.delete(reg_key)
+                    with suppress(Exception):
+                        await cleanup_client.aclose()
+            engine.dispose()
+
+    application = FastAPI(
+        title="Enviali - Nodo Central",
+        description="API REST del Nodo Central de Enviali: tarifas, envíos, control optimista y Service Registry.",
+        version=SERVICE_VERSION,
+        openapi_tags=OPENAPI_TAGS,
+        lifespan=lifespan,
+    )
     application.state.engine = engine
 
-    @application.get("/health")
+    @application.get("/health/live", response_model=HealthLiveResponse, tags=["Health"])
+    def health_live() -> dict[str, str]:
+        """Verifica que el proceso HTTP esté vivo sin consultar PostgreSQL."""
+        return {
+            "status": "alive",
+            "service": "central",
+            "hostname": socket.gethostname(),
+        }
+
+    @application.get("/health/ready", response_model=HealthResponse, tags=["Health"])
+    def health_ready() -> dict[str, str | int]:
+        """Verifica conectividad real con PostgreSQL para recibir tráfico."""
+        try:
+            tarifas_count, envios_count = _check_db_ready()
+        except SQLAlchemyError as exc:
+            raise HTTPException(status_code=503, detail="database unavailable") from exc
+
+        return {
+            "status": "ready",
+            "service": "central",
+            "hostname": socket.gethostname(),
+            "db_engine": engine.dialect.name,
+            "tarifas_count": tarifas_count,
+            "envios_count": envios_count,
+        }
+
+    @application.get("/health", response_model=HealthResponse, tags=["Health"])
     def health() -> dict[str, str | int]:
         """Verifica conectividad real contra la BD y devuelve metadata del nodo."""
         try:
-            with session_factory() as session:
-                session.execute(text("SELECT 1"))
-                tarifas_count = session.scalar(select(func.count()).select_from(TarifaZona)) or 0
-                envios_count = session.scalar(select(func.count()).select_from(Envio)) or 0
+            tarifas_count, envios_count = _check_db_ready()
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="database unavailable") from exc
 
@@ -270,7 +536,7 @@ def create_app(
             "envios_count": envios_count,
         }
 
-    @application.get("/info")
+    @application.get("/info", response_model=InfoResponse, tags=["Health"])
     def info() -> dict[str, str]:
         """Expone información básica del nodo y su modelo de ejecución."""
         return {
@@ -280,9 +546,15 @@ def create_app(
             "hostname": socket.gethostname(),
             "db_engine": engine.dialect.name,
             "network": "enviali-net",
+            "version": SERVICE_VERSION,
         }
 
-    @application.post("/api/v1/cotizar")
+    @application.post(
+        "/api/v1/cotizar",
+        response_model=CotizacionResponse,
+        responses={404: {"description": "Zona tarifaria no encontrada"}},
+        tags=["Tarifas"],
+    )
     def cotizar_envio(payload: CotizacionRequest) -> dict[str, str | int | float]:
         """Calcula tarifa síncrona comparando peso real vs. volumétrico y zona."""
         with session_factory() as session:
@@ -297,7 +569,13 @@ def create_app(
                 payload.peso_real_kg,
             )
 
-    @application.post("/api/v1/envios", status_code=201)
+    @application.post(
+        "/api/v1/envios",
+        status_code=201,
+        response_model=EnvioCreateResponse,
+        responses={404: {"description": "Zona tarifaria no encontrada"}},
+        tags=["Envíos"],
+    )
     def crear_envio(payload: EnvioCreateRequest) -> dict[str, object]:
         """Registra un envío con versión inicial 1, genera OTP y publica evento Pub/Sub."""
         ahora = datetime.now(timezone.utc)
@@ -368,14 +646,19 @@ def create_app(
         res["evento_publicado"] = publicado
         return res
 
-    @application.get("/api/v1/envios")
+    @application.get("/api/v1/envios", response_model=list[EnvioResponse], tags=["Envíos"])
     def listar_envios() -> list[dict[str, object]]:
         """Lista los últimos envíos registrados en PostgreSQL."""
         with session_factory() as session:
             rows = session.scalars(select(Envio).order_by(Envio.id.desc()).limit(50)).all()
             return [_serializar_envio(e) for e in rows]
 
-    @application.get("/api/v1/envios/{tracking_code}")
+    @application.get(
+        "/api/v1/envios/{tracking_code}",
+        response_model=EnvioDetalleResponse,
+        responses={404: {"description": "Envío no encontrado"}},
+        tags=["Envíos"],
+    )
     def obtener_envio(tracking_code: str) -> dict[str, object]:
         """Obtiene el estado actual y la bitácora histórica de un envío."""
         with session_factory() as session:
@@ -401,7 +684,16 @@ def create_app(
             ]
             return data
 
-    @application.patch("/api/v1/envios/{tracking_code}/estado")
+    @application.patch(
+        "/api/v1/envios/{tracking_code}/estado",
+        response_model=EnvioUpdateResponse,
+        responses={
+            400: {"description": "Estado o transición inválida"},
+            404: {"description": "Envío no encontrado"},
+            409: {"description": "Conflicto de concurrencia por versión"},
+        },
+        tags=["Envíos"],
+    )
     def actualizar_estado(tracking_code: str, payload: EstadoUpdateRequest) -> dict[str, object]:
         """Actualiza estado usando control optimista por columna version (409 en colisión)."""
         if payload.nuevo_estado not in ESTADOS_VALIDOS:
@@ -490,6 +782,57 @@ def create_app(
         res = _serializar_envio(actualizado)
         res["evento_publicado"] = publicado
         return res
+
+    async def _query_registry(pattern: str) -> list[dict[str, object]]:
+        if registry_client is not None:
+            try:
+                return await _scan_registry(registry_client, pattern)
+            except (RedisError, OSError) as exc:
+                raise HTTPException(status_code=503, detail="Service Registry Redis no disponible") from exc
+
+        if not resolved_redis_url:
+            raise HTTPException(status_code=503, detail="Service Registry Redis no configurado")
+
+        client = redis_async.from_url(
+            resolved_redis_url,
+            decode_responses=True,
+            socket_connect_timeout=1.5,
+            socket_timeout=1.5,
+        )
+        try:
+            return await _scan_registry(client, pattern)
+        except (RedisError, OSError) as exc:
+            raise HTTPException(status_code=503, detail="Service Registry Redis no disponible") from exc
+        finally:
+            with suppress(Exception):
+                await client.aclose()
+
+    @application.get(
+        "/api/v1/registry",
+        response_model=RegistryListResponse,
+        responses={503: {"description": "Redis Service Registry no disponible"}},
+        tags=["Service Registry"],
+    )
+    async def listar_registry() -> dict[str, object]:
+        """Lista todas las instancias activas registradas en Redis con su TTL vigente."""
+        services = await _query_registry("enviali:registry:*")
+        return {"source": "redis_registry", "total": len(services), "services": services}
+
+    @application.get(
+        "/api/v1/registry/{service_name}",
+        response_model=ServiceDiscoveryResponse,
+        responses={
+            404: {"description": "Servicio sin instancias activas"},
+            503: {"description": "Redis Service Registry no disponible"},
+        },
+        tags=["Service Registry"],
+    )
+    async def descubrir_servicio(service_name: str) -> dict[str, object]:
+        """Descubre las instancias activas en Redis para un servicio específico."""
+        instances = await _query_registry(f"enviali:registry:{service_name}:*")
+        if not instances:
+            raise HTTPException(status_code=404, detail=f"Sin instancias activas para {service_name}")
+        return {"service": service_name, "total": len(instances), "instances": instances}
 
     return application
 

@@ -31,6 +31,9 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-enviali}:${POSTGRES_PASSWORD:-enviali_dev}@postgres-central:5432/${POSTGRES_DB:-enviali_central}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
+      REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
+      REGISTRY_HEARTBEAT_SECONDS: ${REGISTRY_HEARTBEAT_SECONDS:-5}
+      SERVICE_ADVERTISE_URL: http://central:8000
     ports:
       - "${CENTRAL_PORT:-8000}:8000"
     depends_on:
@@ -48,8 +51,13 @@ services:
       STORE_RUBRO: indumentaria
       DB_PATH: /data/tienda.db
       CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
+      REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
+      REGISTRY_HEARTBEAT_SECONDS: ${REGISTRY_HEARTBEAT_SECONDS:-5}
+      DISCOVERY_ENABLED: ${DISCOVERY_ENABLED:-true}
+      SERVICE_ADVERTISE_URL: http://tienda-1:8000
     ports:
       - "${TIENDA1_PORT:-8001}:8000"
     volumes:
@@ -66,12 +74,26 @@ services:
       STORE_RUBRO: alimentos
       DB_PATH: /data/tienda.db
       CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
+      REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
+      REGISTRY_HEARTBEAT_SECONDS: ${REGISTRY_HEARTBEAT_SECONDS:-5}
+      DISCOVERY_ENABLED: ${DISCOVERY_ENABLED:-true}
+      SERVICE_ADVERTISE_URL: http://tienda-2:8000
     ports:
       - "${TIENDA2_PORT:-8002}:8000"
     volumes:
       - tienda2_data:/data
+    networks:
+      - enviali-net
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${GATEWAY_PORT:-8090}:80"
     networks:
       - enviali-net
 
@@ -81,6 +103,7 @@ services:
       CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
       TIENDA1_API_URL: ${TIENDA1_API_URL:-http://tienda-1:8000}
       TIENDA2_API_URL: ${TIENDA2_API_URL:-http://tienda-2:8000}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
     ports:
       - "${PORTAL_PORT:-8080}:8000"
     networks:
