@@ -151,10 +151,12 @@ def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
     for path in ("/health/live", "/health/ready", "/productos", "/checkout", "/replica/tracking/{tracking_code}"):
         assert path in schema["paths"]
 
-    contract_file = Path(__file__).resolve().parents[3] / "contracts" / "ecommerce-openapi.json"
-    if contract_file.exists():
-        expected = json.loads(contract_file.read_text(encoding="utf-8"))
-        assert schema == expected
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 3:
+        contract_file = parents[3] / "contracts" / "ecommerce-openapi.json"
+        if contract_file.exists():
+            expected = json.loads(contract_file.read_text(encoding="utf-8"))
+            assert schema == expected
 
     with TestClient(app) as client:
         bad = client.post(
