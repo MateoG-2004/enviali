@@ -1,4 +1,4 @@
-"""Portal Web Público de Enviali (Módulo 2 + Módulo 3 — FastAPI + Jinja2 + HTMX)."""
+"""Portal Web Público de Enviali (Módulos 2, 3 y 4 — FastAPI + Jinja2 + HTMX)."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -31,7 +31,7 @@ class NodeSpec:
 
 
 NODE_SPECS: tuple[NodeSpec, ...] = (
-    NodeSpec("central", "Nodo Central", "Tarifas, Envíos y Pub/Sub", "CENTRAL_API_URL", "http://central:8000", "tarifas_count", "tarifas"),
+    NodeSpec("central", "Nodo Central", "Tarifas, Envíos, Pub/Sub y Registry", "CENTRAL_API_URL", "http://central:8000", "tarifas_count", "tarifas"),
     NodeSpec("tienda-1", "Tienda 1", "E-commerce Indumentaria", "TIENDA1_API_URL", "http://tienda-1:8000", "productos_count", "productos"),
     NodeSpec("tienda-2", "Tienda 2", "E-commerce Alimentos", "TIENDA2_API_URL", "http://tienda-2:8000", "productos_count", "productos"),
 )
@@ -43,6 +43,10 @@ def _node_url(spec: NodeSpec) -> str:
     return (raw or spec.default_url).rstrip("/")
 
 
+def _gateway_base_url() -> str:
+    return os.getenv("GATEWAY_URL", "").strip().rstrip("/")
+
+
 def _down_result(spec: NodeSpec, url: str, latency_ms: float, detail: str) -> dict[str, object]:
     return {
         "node_id": spec.node_id,
@@ -50,6 +54,7 @@ def _down_result(spec: NodeSpec, url: str, latency_ms: float, detail: str) -> di
         "role": spec.role,
         "url": url,
         "status": "DOWN",
+        "probe_status": "not ready",
         "hostname": "-",
         "db_engine": "-",
         "records": "-",
@@ -80,6 +85,7 @@ async def check_node(client: httpx.AsyncClient, spec: NodeSpec) -> dict[str, obj
             "role": spec.role,
             "url": url,
             "status": "UP",
+            "probe_status": "live + ready",
             "hostname": payload.get("hostname", "-"),
             "db_engine": payload.get("db_engine", "-"),
             "records": records,
@@ -95,12 +101,15 @@ async def collect_nodes_status(client: httpx.AsyncClient) -> dict[str, object]:
     """Consulta en paralelo el estado de los nodos configurados."""
     nodos = list(await asyncio.gather(*(check_node(client, spec) for spec in NODE_SPECS)))
     up_count = sum(1 for nodo in nodos if nodo["status"] == "UP")
+    gateway_url = _gateway_base_url()
     return {
         "nodos": nodos,
         "up_count": up_count,
         "total_count": len(nodos),
         "checked_at": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
         "portal_hostname": socket.gethostname(),
+        "gateway_url": gateway_url or "http://localhost:8090",
+        "gateway_configured": bool(gateway_url),
     }
 
 
@@ -161,7 +170,7 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
             app_instance.state.http_client = managed_client
             yield
 
-    application = FastAPI(title="Enviali - Portal Web Público", version="0.3.0", lifespan=lifespan)
+    application = FastAPI(title="Enviali - Portal Web Público", version="0.4.0", lifespan=lifespan)
 
     async def _run_with_client(request: Request, fn):
         client: httpx.AsyncClient | None = getattr(request.app.state, "http_client", None)
@@ -179,6 +188,20 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
     async def partials_nodos(request: Request) -> HTMLResponse:
         context = await _run_with_client(request, collect_nodes_status)
         return templates.TemplateResponse(request, "_nodos.html", context)
+
+    @application.get("/partials/registry", response_class=HTMLResponse)
+    async def partials_registry(request: Request) -> HTMLResponse:
+        base_url = _gateway_base_url() or _node_url(NODE_MAP["central"])
+        target_url = f"{base_url}/api/v1/registry"
+        registry_res = await _run_with_client(request, lambda client: _fetch_json(client, target_url))
+        context = {
+            "ok": registry_res["ok"],
+            "target_url": target_url,
+            "status_code": registry_res["status_code"],
+            "detail": registry_res.get("detail"),
+            "data": registry_res.get("data", {}),
+        }
+        return templates.TemplateResponse(request, "_registry.html", context)
 
     @application.post("/acciones/checkout", response_class=HTMLResponse)
     async def accion_checkout(

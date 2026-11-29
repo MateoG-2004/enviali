@@ -9,6 +9,7 @@
         <th>Nodo</th>
         <th>Rol</th>
         <th>Estado</th>
+        <th>Sonda</th>
         <th>Hostname</th>
         <th>Motor BD</th>
         <th>Registros</th>
@@ -28,6 +29,7 @@
           <ins>DOWN</ins>
           {% endif %}
         </td>
+        <td><small>{{ nodo.probe_status }}</small></td>
         <td><code>{{ nodo.hostname }}</code></td>
         <td>{{ nodo.db_engine }}</td>
         <td>{{ nodo.records }}</td>

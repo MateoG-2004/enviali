@@ -64,6 +64,54 @@ def _mock_client(central_up: bool = True) -> httpx.AsyncClient:
                         "ultima_ubicacion": "Depósito Origen",
                     },
                 )
+            if request.url.path == "/api/v1/registry":
+                return httpx.Response(
+                    200,
+                    json={
+                        "source": "redis_registry",
+                        "total": 2,
+                        "services": [
+                            {
+                                "service": "central",
+                                "instance_id": "central-ctr",
+                                "url": "http://central:8000",
+                                "gateway_path": "/api/v1",
+                                "status": "ready",
+                                "ttl_seconds": 13,
+                                "version": "0.4.0",
+                            },
+                            {
+                                "service": "tienda-1",
+                                "instance_id": "tienda1-ctr",
+                                "url": "http://tienda-1:8000",
+                                "gateway_path": "/tienda-1",
+                                "status": "ready",
+                                "ttl_seconds": 14,
+                                "version": "0.4.0",
+                            },
+                        ],
+                    },
+                )
+        if url.startswith("http://gateway"):
+            if request.url.path == "/api/v1/registry":
+                return httpx.Response(
+                    200,
+                    json={
+                        "source": "redis_registry",
+                        "total": 1,
+                        "services": [
+                            {
+                                "service": "central",
+                                "instance_id": "gw-central",
+                                "url": "http://central:8000",
+                                "gateway_path": "/api/v1",
+                                "status": "ready",
+                                "ttl_seconds": 15,
+                                "version": "0.4.0",
+                            }
+                        ],
+                    },
+                )
         if url.startswith("http://tienda-1:8000"):
             if request.url.path == "/health":
                 return httpx.Response(
@@ -202,3 +250,30 @@ def test_tracking_mantiene_replica_sqlite_cuando_central_cae() -> None:
     assert "DOWN / No disponible" in resp.text
     assert "sqlite_replica" in resp.text
     assert "DESPACHADO_TIENDA" in resp.text
+
+
+def test_partials_registry_muestra_instancias_y_degrada_en_200(monkeypatch) -> None:
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    app_ok = create_app(http_client=_mock_client(central_up=True))
+    with TestClient(app_ok) as client:
+        resp = client.get("/partials/registry")
+    assert resp.status_code == 200
+    assert "central-ctr" in resp.text
+    assert "tienda1-ctr" in resp.text
+    assert "13 s" in resp.text
+
+    app_down = create_app(http_client=_mock_client(central_up=False))
+    with TestClient(app_down) as client_down:
+        resp_down = client_down.get("/partials/registry")
+    assert resp_down.status_code == 200
+    assert "Degradado" in resp_down.text
+
+
+def test_partials_registry_usa_gateway_url_cuando_esta_configurada(monkeypatch) -> None:
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    app = create_app(http_client=_mock_client(central_up=True))
+    with TestClient(app) as client:
+        resp = client.get("/partials/registry")
+    assert resp.status_code == 200
+    assert "http://gateway/api/v1/registry" in resp.text
+    assert "gw-central" in resp.text

@@ -1,0 +1,43 @@
+<article>
+  <header>
+    {% if ok %}
+    <strong>Service Registry Redis (<code>{{ data.total }}</code> instancias activas)</strong>
+    {% else %}
+    <strong>Service Registry no disponible (<code>HTTP {{ status_code }}</code>)</strong>
+    {% endif %}
+    <small> · Origen consultado: <code>{{ target_url }}</code></small>
+  </header>
+
+  {% if ok and data.services %}
+  <table>
+    <thead>
+      <tr>
+        <th>Servicio</th>
+        <th>Instance ID</th>
+        <th>URL interna</th>
+        <th>Ruta Gateway</th>
+        <th>Estado</th>
+        <th>TTL restante</th>
+        <th>Versión</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in data.services %}
+      <tr>
+        <td><strong>{{ item.service }}</strong></td>
+        <td><code>{{ item.instance_id }}</code></td>
+        <td><code>{{ item.url }}</code></td>
+        <td><code>{{ item.gateway_path }}</code></td>
+        <td><mark>{{ item.status }}</mark></td>
+        <td>{{ item.ttl_seconds }} s</td>
+        <td>{{ item.version }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif ok %}
+  <p>Sin instancias registradas actualmente en Redis (esperando próximo heartbeat).</p>
+  {% else %}
+  <p><ins>Degradado</ins> · No se pudo consultar el Service Registry: <code>{{ detail }}</code></p>
+  {% endif %}
+</article>
