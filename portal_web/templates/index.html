@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Enviali — Portal Distribuido (M2 + M3)</title>
+  <title>Enviali — Portal Distribuido (M2–M4)</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <script src="https://unpkg.com/htmx.org@2.0.3"></script>
 </head>
@@ -12,7 +12,7 @@
     <header>
       <hgroup>
         <h1>Enviali — Plataforma Distribuida de Logística y Tracking</h1>
-        <p>Módulo 2 + Módulo 3 · Microservicios autónomos, REST síncrono, Redis Pub/Sub y Control Optimista (<code>409 Conflict</code>)</p>
+        <p>Módulos 2–4 · Microservicios autónomos, REST síncrono, Redis Pub/Sub, Control Optimista (<code>409</code>), API Gateway Nginx y Service Registry</p>
       </hgroup>
       <button
         type="button"
@@ -156,6 +156,28 @@
         </form>
       </article>
       <div id="tracking-panel"></div>
+    </section>
+
+    <section>
+      <h2>4. Service Registry (Redis TTL) y Contratos OpenAPI (M4)</h2>
+      <article>
+        <p>
+          <strong>API Gateway Nginx:</strong> <code>{{ gateway_url }}</code>
+          · <a href="http://localhost:8090/docs" target="_blank" rel="noopener">Swagger Central (:8090/docs)</a>
+          · <a href="http://localhost:8090/openapi.json" target="_blank" rel="noopener">OpenAPI Central JSON</a>
+          · <a href="http://localhost:8090/tienda-1/openapi.json" target="_blank" rel="noopener">OpenAPI Tienda 1 JSON</a>
+          · <a href="http://localhost:8090/tienda-2/openapi.json" target="_blank" rel="noopener">OpenAPI Tienda 2 JSON</a>
+        </p>
+        <button
+          type="button"
+          hx-get="/partials/registry"
+          hx-target="#registry-panel"
+          hx-swap="innerHTML"
+        >
+          Consultar Service Registry (Redis TTL)
+        </button>
+      </article>
+      <div id="registry-panel"></div>
     </section>
   </main>
 </body>
