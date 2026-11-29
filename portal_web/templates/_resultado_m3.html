@@ -1,0 +1,27 @@
+{% if ok %}
+<article>
+  {% if kind == "checkout" %}
+  <header><mark>Checkout confirmado (201 Created)</mark></header>
+  <ul>
+    <li><strong>Tracking Code:</strong> <code>{{ data.tracking_code }}</code></li>
+    <li><strong>Tienda:</strong> <code>{{ data.store_id }}</code> · <strong>Orden local #:</strong> {{ data.orden_id }}</li>
+    <li><strong>Estado inicial:</strong> <code>{{ data.estado }}</code> · <strong>Versión:</strong> <code>{{ data.version }}</code></li>
+    <li><strong>OTP / PIN de entrega:</strong> <code>{{ data.otp_pin }}</code></li>
+    <li><strong>Total productos:</strong> ${{ data.total_productos }} · <strong>Envío:</strong> ${{ data.costo_envio }} · <strong>Total:</strong> ${{ data.total_general }}</li>
+  </ul>
+  {% else %}
+  <header><mark>Estado actualizado (200 OK)</mark></header>
+  <ul>
+    <li><strong>Tracking Code:</strong> <code>{{ data.tracking_code }}</code></li>
+    <li><strong>Nuevo estado:</strong> <code>{{ data.estado }}</code> · <strong>Nueva versión:</strong> <code>{{ data.version }}</code></li>
+    <li><strong>Ubicación:</strong> {{ data.ultima_ubicacion }}</li>
+    <li><strong>Evento publicado en Redis Pub/Sub:</strong> <code>{{ data.evento_publicado }}</code></li>
+  </ul>
+  {% endif %}
+</article>
+{% else %}
+<article>
+  <header><ins>Operación rechazada (HTTP {{ status_code }})</ins></header>
+  <pre><code>{{ detail }}</code></pre>
+</article>
+{% endif %}

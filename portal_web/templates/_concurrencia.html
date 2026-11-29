@@ -1,0 +1,35 @@
+<article>
+  <header>
+    <strong>Prueba de concurrencia optimista — <code>{{ tracking_code }}</code> (versión disputada: <code>{{ version_esperada }}</code>)</strong>
+  </header>
+  <table>
+    <thead>
+      <tr>
+        <th>Actor concurrente</th>
+        <th>HTTP Status</th>
+        <th>Resultado</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in resultados %}
+      <tr>
+        <td><strong>{{ r.actor }}</strong></td>
+        <td>
+          {% if r.status_code == 200 %}
+          <mark>{{ r.status_code }} OK</mark>
+          {% else %}
+          <ins>{{ r.status_code }} Conflict</ins>
+          {% endif %}
+        </td>
+        <td>
+          {% if r.status_code == 200 %}
+          Actualizado a <code>{{ r.payload.estado }}</code> (nueva versión: <code>{{ r.payload.version }}</code>)
+          {% else %}
+          <code>{{ r.payload.detail }}</code>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>

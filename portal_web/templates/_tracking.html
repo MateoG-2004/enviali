@@ -1,0 +1,35 @@
+<article>
+  <header><strong>Comparativa de Tracking para <code>{{ tracking_code }}</code></strong></header>
+  <div class="grid">
+    <section>
+      <h4>Nodo Central (PostgreSQL)</h4>
+      {% if central_res.ok %}
+      <p><mark>UP (200 OK)</mark></p>
+      <ul>
+        <li><strong>Estado:</strong> <code>{{ central_res.data.estado }}</code></li>
+        <li><strong>Versión:</strong> <code>{{ central_res.data.version }}</code></li>
+        <li><strong>Ubicación:</strong> {{ central_res.data.ultima_ubicacion }}</li>
+      </ul>
+      {% else %}
+      <p><ins>DOWN / No disponible ({{ central_res.status_code }})</ins></p>
+      <p><small>{{ central_res.detail }}</small></p>
+      {% endif %}
+    </section>
+
+    <section>
+      <h4>Réplica Local {{ store_label }} (SQLite)</h4>
+      {% if replica_res.ok %}
+      <p><mark>UP (200 OK · {{ replica_res.data.source }})</mark></p>
+      <ul>
+        <li><strong>Estado replicado:</strong> <code>{{ replica_res.data.estado_actual }}</code></li>
+        <li><strong>Versión sincronizada:</strong> <code>{{ replica_res.data.version_central }}</code></li>
+        <li><strong>Ubicación:</strong> {{ replica_res.data.ultima_ubicacion }}</li>
+        <li><strong>Último Event ID:</strong> <code>{{ replica_res.data.ultimo_event_id or "inicial-checkout" }}</code></li>
+      </ul>
+      {% else %}
+      <p><ins>No disponible ({{ replica_res.status_code }})</ins></p>
+      <p><small>{{ replica_res.detail }}</small></p>
+      {% endif %}
+    </section>
+  </div>
+</article>

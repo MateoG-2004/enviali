@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Enviali — Portal de Infraestructura</title>
+  <title>Enviali — Portal Distribuido (M2 + M3)</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
   <script src="https://unpkg.com/htmx.org@2.0.3"></script>
 </head>
@@ -11,8 +11,8 @@
   <main class="container">
     <header>
       <hgroup>
-        <h1>Enviali — Estado de Nodos Distribuidos</h1>
-        <p>Módulo 2 · Arquitectura Distribuida (Microservicios autónomos con bases aisladas)</p>
+        <h1>Enviali — Plataforma Distribuida de Logística y Tracking</h1>
+        <p>Módulo 2 + Módulo 3 · Microservicios autónomos, REST síncrono, Redis Pub/Sub y Control Optimista (<code>409 Conflict</code>)</p>
       </hgroup>
       <button
         type="button"
@@ -20,12 +20,142 @@
         hx-target="#nodos-panel"
         hx-swap="innerHTML"
       >
-        Actualizar estado
+        Actualizar estado de nodos
       </button>
     </header>
 
     <section id="nodos-panel">
       {% include "_nodos.html" %}
+    </section>
+
+    <section>
+      <h2>1. Checkout Síncrono (Tienda → Central REST + Evento Pub/Sub)</h2>
+      <article>
+        <form hx-post="/acciones/checkout" hx-target="#resultado-m3" hx-swap="innerHTML">
+          <div class="grid">
+            <label>
+              Tienda
+              <select name="store_id">
+                <option value="tienda-1">Tienda 1 — Indumentaria</option>
+                <option value="tienda-2">Tienda 2 — Alimentos</option>
+              </select>
+            </label>
+            <label>
+              SKU Producto
+              <select name="producto_sku">
+                <option value="IND-REM-001">IND-REM-001 (Remera Algodón)</option>
+                <option value="IND-CAM-002">IND-CAM-002 (Campera Urbana)</option>
+                <option value="ALI-YER-001">ALI-YER-001 (Yerba Orgánica 1kg)</option>
+                <option value="ALI-CAF-002">ALI-CAF-002 (Café Especialidad 500g)</option>
+              </select>
+            </label>
+            <label>
+              Cantidad
+              <input type="number" name="cantidad" value="1" min="1" max="50" required>
+            </label>
+            <label>
+              Zona tarifaria
+              <select name="zona_codigo">
+                <option value="1">Zona 1 — Córdoba Capital</option>
+                <option value="2" selected>Zona 2 — Interior / Gran Córdoba</option>
+                <option value="3">Zona 3 — Nacional</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid">
+            <label>
+              Email comprador
+              <input type="email" name="comprador_email" value="comprador@enviali.test" required>
+            </label>
+            <label>
+              Dirección destino
+              <input type="text" name="direccion_destino" value="Av. Colón 500, Córdoba" required>
+            </label>
+          </div>
+          <button type="submit">Ejecutar Checkout Síncrono</button>
+        </form>
+      </article>
+    </section>
+
+    <section>
+      <h2>2. Transición de Estado y Prueba de Concurrencia (Control Optimista <code>version</code>)</h2>
+      <div class="grid">
+        <article>
+          <header><strong>Avanzar estado en Central (con <code>version_esperada</code>)</strong></header>
+          <form hx-post="/acciones/avanzar-estado" hx-target="#resultado-m3" hx-swap="innerHTML">
+            <label>
+              Tracking Code
+              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
+            </label>
+            <div class="grid">
+              <label>
+                Nuevo estado
+                <select name="nuevo_estado">
+                  <option value="DESPACHADO_TIENDA">DESPACHADO_TIENDA</option>
+                  <option value="EN_TRANSITO">EN_TRANSITO</option>
+                  <option value="ENTREGADO">ENTREGADO</option>
+                </select>
+              </label>
+              <label>
+                Versión esperada
+                <input type="number" name="version_esperada" value="1" min="1" required>
+              </label>
+            </div>
+            <input type="hidden" name="actor_rol" value="OPERADOR">
+            <button type="submit">Actualizar estado</button>
+          </form>
+        </article>
+
+        <article>
+          <header><strong>Simular 2 escrituras simultáneas (200 + 409)</strong></header>
+          <form hx-post="/acciones/probar-concurrencia" hx-target="#resultado-m3" hx-swap="innerHTML">
+            <label>
+              Tracking Code
+              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
+            </label>
+            <div class="grid">
+              <label>
+                Estado a disputar
+                <select name="nuevo_estado">
+                  <option value="DESPACHADO_TIENDA">DESPACHADO_TIENDA</option>
+                  <option value="EN_TRANSITO">EN_TRANSITO</option>
+                  <option value="ENTREGADO">ENTREGADO</option>
+                </select>
+              </label>
+              <label>
+                Versión esperada inicial
+                <input type="number" name="version_esperada" value="1" min="1" required>
+              </label>
+            </div>
+            <button type="submit" class="secondary">Disparar colisión concurrente</button>
+          </form>
+        </article>
+      </div>
+
+      <div id="resultado-m3"></div>
+    </section>
+
+    <section>
+      <h2>3. Tracking Comparado: Central (PostgreSQL) vs. Réplica Local (SQLite)</h2>
+      <article>
+        <form hx-get="/partials/tracking" hx-target="#tracking-panel" hx-swap="innerHTML">
+          <div class="grid">
+            <label>
+              Tracking Code
+              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
+            </label>
+            <label>
+              Tienda de la réplica SQLite
+              <select name="store_id">
+                <option value="tienda-1">Tienda 1 — Indumentaria</option>
+                <option value="tienda-2">Tienda 2 — Alimentos</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit">Consultar Central y Réplica SQLite</button>
+        </form>
+      </article>
+      <div id="tracking-panel"></div>
     </section>
   </main>
 </body>
