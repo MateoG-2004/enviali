@@ -1,4 +1,4 @@
-"""Tests mínimos de verificación para el Nodo Central."""
+"""Tests de verificación y comunicación síncrona/asíncrona para el Nodo Central."""
 
 from pathlib import Path
 import sys
@@ -57,3 +57,76 @@ def test_health_returns_503_when_db_fails(tmp_path: Path) -> None:
         resp = client.get("/health")
         assert resp.status_code == 503
         assert resp.json()["detail"] == "database unavailable"
+
+
+def test_cotizacion_volumetrica_y_peso_real(tmp_path: Path) -> None:
+    """Verifica cálculo tomando el mayor entre peso real y volumétrico por zona."""
+    db_url = f"sqlite:///{tmp_path / 'central_cot.db'}"
+    with TestClient(create_app(db_url)) as client:
+        # Caja voluminosa y liviana: (50*40*30)/5000 = 12.0 kg > 1.5 kg real, Zona 2 (mult 1.25)
+        resp_vol = client.post(
+            "/api/v1/cotizar",
+            json={"largo_cm": 50, "ancho_cm": 40, "alto_cm": 30, "peso_real_kg": 1.5, "zona_codigo": 2},
+        )
+        assert resp_vol.status_code == 200
+        vol = resp_vol.json()
+        assert vol["peso_volumetrico_kg"] == 12.0
+        assert vol["peso_facturable_kg"] == 12.0
+        # (3500 + 12 * 1000) * 1.25 = 19375.0
+        assert vol["costo_total"] == 19375.0
+
+        # Paquete chico y pesado: (20*10*10)/5000 = 0.4 kg < 4.0 kg real, Zona 1 (mult 1.0)
+        resp_real = client.post(
+            "/api/v1/cotizar",
+            json={"largo_cm": 20, "ancho_cm": 10, "alto_cm": 10, "peso_real_kg": 4.0, "zona_codigo": 1},
+        )
+        assert resp_real.status_code == 200
+        real = resp_real.json()
+        assert real["peso_facturable_kg"] == 4.0
+        assert real["costo_total"] == 5700.0
+
+
+def test_crear_envio_publica_evento_y_transiciona(tmp_path: Path) -> None:
+    """Verifica alta de envío, captura del evento Pub/Sub y bitácora de historial."""
+    db_url = f"sqlite:///{tmp_path / 'central_envios.db'}"
+    eventos_publicados: list[dict[str, object]] = []
+
+    def fake_publisher(event: dict[str, object]) -> bool:
+        eventos_publicados.append(event)
+        return True
+
+    with TestClient(create_app(db_url, publisher=fake_publisher)) as client:
+        creado = client.post(
+            "/api/v1/envios",
+            json={
+                "tienda_id": "tienda-1",
+                "orden_externa_id": "ORD-100",
+                "zona_codigo": 1,
+                "largo_cm": 30,
+                "ancho_cm": 25,
+                "alto_cm": 10,
+                "peso_real_kg": 1.2,
+            },
+        )
+        assert creado.status_code == 201
+        data = creado.json()
+        code = data["tracking_code"]
+        assert code.startswith("ENV-")
+        assert data["version"] == 1
+        assert len(data["otp_pin"]) == 4
+        assert data["evento_publicado"] is True
+        assert len(eventos_publicados) == 1
+        assert eventos_publicados[0]["estado"] == "CREADO"
+
+        upd = client.patch(
+            f"/api/v1/envios/{code}/estado",
+            json={"nuevo_estado": "DESPACHADO_TIENDA", "version_esperada": 1, "actor_rol": "TIENDA"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["version"] == 2
+        assert len(eventos_publicados) == 2
+        assert eventos_publicados[1]["version"] == 2
+
+        detalle = client.get(f"/api/v1/envios/{code}")
+        assert detalle.status_code == 200
+        assert len(detalle.json()["historial"]) == 2
