@@ -1,0 +1,800 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Enviali - Nodo E-commerce",
+    "description": "API REST parametrizada para nodo e-commerce (Tienda 1 - Indumentaria).",
+    "version": "0.4.0"
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health Live",
+        "description": "Verifica que el proceso HTTP esté vivo sin consultar SQLite.",
+        "operationId": "health_live_health_live_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthLiveResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health Ready",
+        "description": "Verifica conectividad real contra el SQLite local para recibir tráfico.",
+        "operationId": "health_ready_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health",
+        "description": "Verifica conectividad real contra el SQLite local de la tienda.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/info": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Info",
+        "description": "Expone metadata del nodo e-commerce y su modelo de ejecución.",
+        "operationId": "info_info_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InfoResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/productos": {
+      "get": {
+        "tags": [
+          "Catálogo"
+        ],
+        "summary": "Listar Productos",
+        "description": "Lista los productos almacenados en el SQLite local de la tienda.",
+        "operationId": "listar_productos_productos_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProductoResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Listar Productos Productos Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checkout": {
+      "post": {
+        "tags": [
+          "Checkout"
+        ],
+        "summary": "Realizar Checkout",
+        "description": "Cotiza y registra envío síncronamente contra Central y guarda la orden local.",
+        "operationId": "realizar_checkout_checkout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stock insuficiente"
+          },
+          "404": {
+            "description": "Producto no encontrado"
+          },
+          "503": {
+            "description": "Nodo Central no disponible"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ordenes": {
+      "get": {
+        "tags": [
+          "Checkout"
+        ],
+        "summary": "Listar Ordenes",
+        "description": "Lista las órdenes comerciales guardadas en el SQLite local.",
+        "operationId": "listar_ordenes_ordenes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrdenLocalResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Listar Ordenes Ordenes Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/replicas": {
+      "get": {
+        "tags": [
+          "Tracking"
+        ],
+        "summary": "Listar Replicas",
+        "description": "Lista todas las réplicas de tracking sincronizadas en SQLite local.",
+        "operationId": "listar_replicas_replicas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrackingReplicaResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Listar Replicas Replicas Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/replica/tracking/{tracking_code}": {
+      "get": {
+        "tags": [
+          "Tracking"
+        ],
+        "summary": "Consultar Tracking Local",
+        "description": "Consulta el tracking exclusivamente desde la réplica SQLite local.",
+        "operationId": "consultar_tracking_local_replica_tracking__tracking_code__get",
+        "parameters": [
+          {
+            "name": "tracking_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tracking Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingReplicaResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tracking no encontrado en réplica local"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CheckoutRequest": {
+        "properties": {
+          "producto_sku": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 2,
+            "title": "Producto Sku"
+          },
+          "cantidad": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Cantidad",
+            "default": 1
+          },
+          "zona_codigo": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Zona Codigo"
+          },
+          "comprador_email": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Comprador Email"
+          },
+          "direccion_destino": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Direccion Destino"
+          }
+        },
+        "type": "object",
+        "required": [
+          "producto_sku",
+          "zona_codigo",
+          "comprador_email",
+          "direccion_destino"
+        ],
+        "title": "CheckoutRequest",
+        "description": "Solicitud de compra que dispara cotización y alta síncrona contra Central."
+      },
+      "CheckoutResponse": {
+        "properties": {
+          "orden_id": {
+            "type": "integer",
+            "title": "Orden Id"
+          },
+          "orden_externa_id": {
+            "type": "string",
+            "title": "Orden Externa Id"
+          },
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "tracking_code": {
+            "type": "string",
+            "title": "Tracking Code"
+          },
+          "otp_pin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Otp Pin"
+          },
+          "estado": {
+            "type": "string",
+            "title": "Estado"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "total_productos": {
+            "type": "number",
+            "title": "Total Productos"
+          },
+          "costo_envio": {
+            "type": "number",
+            "title": "Costo Envio"
+          },
+          "total_general": {
+            "type": "number",
+            "title": "Total General"
+          },
+          "discovery_source": {
+            "type": "string",
+            "title": "Discovery Source",
+            "default": "fallback_config"
+          },
+          "cotizacion": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Cotizacion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orden_id",
+          "orden_externa_id",
+          "store_id",
+          "tracking_code",
+          "estado",
+          "version",
+          "total_productos",
+          "costo_envio",
+          "total_general",
+          "cotizacion"
+        ],
+        "title": "CheckoutResponse",
+        "description": "Confirmación de orden local, tracking asignado y origen de discovery."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthLiveResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "hostname": {
+            "type": "string",
+            "title": "Hostname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "hostname"
+        ],
+        "title": "HealthLiveResponse",
+        "description": "Respuesta liviana de liveness sin consultar SQLite."
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "store_name": {
+            "type": "string",
+            "title": "Store Name"
+          },
+          "rubro": {
+            "type": "string",
+            "title": "Rubro"
+          },
+          "hostname": {
+            "type": "string",
+            "title": "Hostname"
+          },
+          "db_engine": {
+            "type": "string",
+            "title": "Db Engine"
+          },
+          "db_path": {
+            "type": "string",
+            "title": "Db Path"
+          },
+          "productos_count": {
+            "type": "integer",
+            "title": "Productos Count"
+          },
+          "replicas_count": {
+            "type": "integer",
+            "title": "Replicas Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "store_id",
+          "store_name",
+          "rubro",
+          "hostname",
+          "db_engine",
+          "db_path",
+          "productos_count",
+          "replicas_count"
+        ],
+        "title": "HealthResponse",
+        "description": "Respuesta de salud y readiness con verificación real del SQLite local."
+      },
+      "InfoResponse": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "store_name": {
+            "type": "string",
+            "title": "Store Name"
+          },
+          "rubro": {
+            "type": "string",
+            "title": "Rubro"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "execution_model": {
+            "type": "string",
+            "title": "Execution Model"
+          },
+          "hostname": {
+            "type": "string",
+            "title": "Hostname"
+          },
+          "db_engine": {
+            "type": "string",
+            "title": "Db Engine"
+          },
+          "db_path": {
+            "type": "string",
+            "title": "Db Path"
+          },
+          "network": {
+            "type": "string",
+            "title": "Network"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "0.4.0"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service",
+          "store_id",
+          "store_name",
+          "rubro",
+          "role",
+          "execution_model",
+          "hostname",
+          "db_engine",
+          "db_path",
+          "network"
+        ],
+        "title": "InfoResponse",
+        "description": "Metadata del nodo e-commerce y versión del contrato."
+      },
+      "OrdenLocalResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "comprador_email": {
+            "type": "string",
+            "title": "Comprador Email"
+          },
+          "producto_sku": {
+            "type": "string",
+            "title": "Producto Sku"
+          },
+          "cantidad": {
+            "type": "integer",
+            "title": "Cantidad"
+          },
+          "zona_codigo": {
+            "type": "integer",
+            "title": "Zona Codigo"
+          },
+          "total_productos": {
+            "type": "number",
+            "title": "Total Productos"
+          },
+          "costo_envio": {
+            "type": "number",
+            "title": "Costo Envio"
+          },
+          "tracking_code": {
+            "type": "string",
+            "title": "Tracking Code"
+          },
+          "estado_orden": {
+            "type": "string",
+            "title": "Estado Orden"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "comprador_email",
+          "producto_sku",
+          "cantidad",
+          "zona_codigo",
+          "total_productos",
+          "costo_envio",
+          "tracking_code",
+          "estado_orden",
+          "created_at"
+        ],
+        "title": "OrdenLocalResponse",
+        "description": "Orden comercial persistida localmente en SQLite."
+      },
+      "ProductoResponse": {
+        "properties": {
+          "sku": {
+            "type": "string",
+            "title": "Sku"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "precio": {
+            "type": "number",
+            "title": "Precio"
+          },
+          "largo_cm": {
+            "type": "number",
+            "title": "Largo Cm"
+          },
+          "ancho_cm": {
+            "type": "number",
+            "title": "Ancho Cm"
+          },
+          "alto_cm": {
+            "type": "number",
+            "title": "Alto Cm"
+          },
+          "peso_kg": {
+            "type": "number",
+            "title": "Peso Kg"
+          },
+          "stock": {
+            "type": "integer",
+            "title": "Stock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sku",
+          "nombre",
+          "precio",
+          "largo_cm",
+          "ancho_cm",
+          "alto_cm",
+          "peso_kg",
+          "stock"
+        ],
+        "title": "ProductoResponse",
+        "description": "Producto disponible en el catálogo local de la tienda."
+      },
+      "TrackingReplicaResponse": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "tracking_code": {
+            "type": "string",
+            "title": "Tracking Code"
+          },
+          "orden_local_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orden Local Id"
+          },
+          "estado_actual": {
+            "type": "string",
+            "title": "Estado Actual"
+          },
+          "version_central": {
+            "type": "integer",
+            "title": "Version Central"
+          },
+          "ultima_ubicacion": {
+            "type": "string",
+            "title": "Ultima Ubicacion"
+          },
+          "ultimo_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultimo Event Id"
+          },
+          "ultimo_evento_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultimo Evento At"
+          },
+          "sincronizado_at": {
+            "type": "string",
+            "title": "Sincronizado At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "store_id",
+          "tracking_code",
+          "estado_actual",
+          "version_central",
+          "ultima_ubicacion",
+          "sincronizado_at"
+        ],
+        "title": "TrackingReplicaResponse",
+        "description": "Estado replicado de un envío consultado desde SQLite local."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Sondas de liveness, readiness y metadata del nodo tienda."
+    },
+    {
+      "name": "Catálogo",
+      "description": "Consulta de productos almacenados en SQLite aislado."
+    },
+    {
+      "name": "Checkout",
+      "description": "Cotización y alta síncrona vía discovery contra Central."
+    },
+    {
+      "name": "Tracking",
+      "description": "Réplica local SQLite sincronizada por Redis Pub/Sub."
+    }
+  ]
+}
