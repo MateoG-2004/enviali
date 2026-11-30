@@ -33,7 +33,13 @@ services:
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
       REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
       REGISTRY_HEARTBEAT_SECONDS: ${REGISTRY_HEARTBEAT_SECONDS:-5}
-      SERVICE_ADVERTISE_URL: http://central:8000
+      SERVICE_ADVERTISE_URL: https://gateway
+      JWT_SECRET: ${JWT_SECRET:-enviali-dev-jwt-secret-key-min-32-bytes}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-60}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      TIENDA1_PASSWORD: ${TIENDA1_PASSWORD:-tienda123}
+      TIENDA2_PASSWORD: ${TIENDA2_PASSWORD:-tienda234}
+      CHOFER_PASSWORD: ${CHOFER_PASSWORD:-chofer123}
     ports:
       - "${CENTRAL_PORT:-8000}:8000"
     depends_on:
@@ -50,8 +56,12 @@ services:
       STORE_NAME: "Tienda 1 - Indumentaria"
       STORE_RUBRO: indumentaria
       DB_PATH: /data/tienda.db
-      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
-      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-https://gateway}
+      GATEWAY_URL: ${GATEWAY_URL:-https://gateway}
+      CENTRAL_AUTH_EMAIL: ${TIENDA1_EMAIL:-tienda1@enviali.local}
+      CENTRAL_AUTH_PASSWORD: ${TIENDA1_PASSWORD:-tienda123}
+      TLS_CA_CERT: ${TLS_CA_CERT:-/certs/enviali-ca.crt}
+      SSL_CERT_FILE: ${TLS_CA_CERT:-/certs/enviali-ca.crt}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
       REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
@@ -62,6 +72,10 @@ services:
       - "${TIENDA1_PORT:-8001}:8000"
     volumes:
       - tienda1_data:/data
+      - tls_ca_public:/certs:ro
+    depends_on:
+      gateway:
+        condition: service_healthy
     networks:
       - enviali-net
 
@@ -73,8 +87,12 @@ services:
       STORE_NAME: "Tienda 2 - Alimentos"
       STORE_RUBRO: alimentos
       DB_PATH: /data/tienda.db
-      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
-      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
+      CENTRAL_API_URL: ${CENTRAL_API_URL:-https://gateway}
+      GATEWAY_URL: ${GATEWAY_URL:-https://gateway}
+      CENTRAL_AUTH_EMAIL: ${TIENDA2_EMAIL:-tienda2@enviali.local}
+      CENTRAL_AUTH_PASSWORD: ${TIENDA2_PASSWORD:-tienda234}
+      TLS_CA_CERT: ${TLS_CA_CERT:-/certs/enviali-ca.crt}
+      SSL_CERT_FILE: ${TLS_CA_CERT:-/certs/enviali-ca.crt}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
       REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
@@ -85,27 +103,43 @@ services:
       - "${TIENDA2_PORT:-8002}:8000"
     volumes:
       - tienda2_data:/data
+      - tls_ca_public:/certs:ro
+    depends_on:
+      gateway:
+        condition: service_healthy
     networks:
       - enviali-net
 
   gateway:
-    image: nginx:1.27-alpine
-    volumes:
-      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    build: ./infra/nginx
     ports:
       - "${GATEWAY_PORT:-8090}:80"
+      - "${GATEWAY_TLS_PORT:-8443}:443"
+    volumes:
+      - tls_ca_public:/certs-public
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /certs-public/enviali-ca.crt && wget -qO- http://127.0.0.1/gateway/health >/dev/null || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     networks:
       - enviali-net
 
   portal-web:
     build: ./portal_web
     environment:
-      CENTRAL_API_URL: ${CENTRAL_API_URL:-http://central:8000}
+      CENTRAL_API_URL: ${PORTAL_CENTRAL_API_URL:-http://central:8000}
       TIENDA1_API_URL: ${TIENDA1_API_URL:-http://tienda-1:8000}
       TIENDA2_API_URL: ${TIENDA2_API_URL:-http://tienda-2:8000}
-      GATEWAY_URL: ${GATEWAY_URL:-http://gateway}
+      GATEWAY_URL: ${GATEWAY_URL:-https://gateway}
+      SSL_CERT_FILE: ${TLS_CA_CERT:-/certs/enviali-ca.crt}
     ports:
       - "${PORTAL_PORT:-8080}:8000"
+    volumes:
+      - tls_ca_public:/certs:ro
+    depends_on:
+      gateway:
+        condition: service_healthy
     networks:
       - enviali-net
 
@@ -113,6 +147,7 @@ volumes:
   postgres_central_data:
   tienda1_data:
   tienda2_data:
+  tls_ca_public:
 
 networks:
   enviali-net:
