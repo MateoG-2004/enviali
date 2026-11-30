@@ -81,12 +81,19 @@ def test_health_returns_503_when_db_fails(tmp_path: Path) -> None:
 
 
 def test_checkout_sincrono_persiste_orden_y_replica_y_falla_503_si_cae_central(tmp_path: Path) -> None:
-    """Verifica POST /checkout contra Central mockeado y respuesta 503 ante caída de Central."""
+    """Verifica POST /checkout autenticado contra Central mockeado y respuesta 503 ante caída."""
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/login":
+            return httpx.Response(
+                200,
+                json={"access_token": "tok-tienda-1", "token_type": "bearer", "expires_in": 3600},
+            )
         if request.url.path == "/api/v1/cotizar":
             return httpx.Response(200, json={"zona_codigo": 2, "costo_total": 4812.5, "peso_facturable_kg": 0.35})
         if request.url.path == "/api/v1/envios":
+            if request.headers.get("authorization") != "Bearer tok-tienda-1":
+                return httpx.Response(401, json={"detail": "missing bearer"})
             return httpx.Response(
                 201,
                 json={
@@ -109,6 +116,8 @@ def test_checkout_sincrono_persiste_orden_y_replica_y_falla_503_si_cae_central(t
         central_api_url="http://central:8000",
         http_client=mock_client,
         enable_pubsub_worker=False,
+        enable_registry_heartbeat=False,
+        enable_startup_reconcile=False,
     )
 
     with TestClient(app) as client:

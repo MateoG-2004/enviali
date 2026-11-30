@@ -1,4 +1,4 @@
-"""Servicio FastAPI parametrizable para nodos e-commerce (Módulos 2, 3 y 4)."""
+"""Servicio FastAPI parametrizable para nodos e-commerce (Módulos 2, 3, 4 y 5 Seguridad)."""
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -9,6 +9,8 @@ import logging
 import os
 from pathlib import Path
 import socket
+import ssl
+import time
 import uuid
 
 from fastapi import FastAPI, HTTPException
@@ -22,13 +24,13 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 logger = logging.getLogger("enviali.ecommerce")
 
-SERVICE_VERSION = "0.4.0"
+SERVICE_VERSION = "0.5.0"
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Sondas de liveness, readiness y metadata del nodo tienda."},
     {"name": "Catálogo", "description": "Consulta de productos almacenados en SQLite aislado."},
-    {"name": "Checkout", "description": "Cotización y alta síncrona vía discovery contra Central."},
-    {"name": "Tracking", "description": "Réplica local SQLite sincronizada por Redis Pub/Sub."},
+    {"name": "Checkout", "description": "Cotización y alta síncrona autenticada vía discovery contra Central."},
+    {"name": "Tracking", "description": "Réplica local SQLite, reconciliación post-fallo y estado de failover."},
 ]
 
 
@@ -244,6 +246,95 @@ class TrackingReplicaResponse(BaseModel):
     sincronizado_at: str
 
 
+class ReconciliacionResponse(BaseModel):
+    """Resultado de reconciliación explícita de réplicas SQLite contra Central."""
+
+    store_id: str
+    discovery_source: str
+    central_url: str
+    central_total: int
+    replicas_actualizadas: int
+    replicas_omitidas: int
+    reconciliado_at: str
+
+
+class FailoverStatusResponse(BaseModel):
+    """Estado operativo de contingencia y disponibilidad del Nodo Central."""
+
+    store_id: str
+    central_url: str
+    discovery_source: str
+    central_available: bool
+    failover_active: bool
+    mode: str
+    replicas_disponibles: int
+    last_sync_at: str | None = None
+    detail: str
+
+
+def build_tls_verify(ca_cert_path: str | None) -> ssl.SSLContext | bool:
+    """Construye contexto SSL verificando la CA interna (nunca desactiva verificación TLS)."""
+    if ca_cert_path and Path(ca_cert_path).is_file():
+        return ssl.create_default_context(cafile=ca_cert_path)
+    return True
+
+
+class _CentralTokenProvider:
+    """Administra obtención, caché y renovación automática de JWT Bearer contra Central."""
+
+    def __init__(self, email: str, password: str) -> None:
+        self.email = email
+        self.password = password
+        self._token: str | None = None
+        self._expires_at: float = 0.0
+        self._lock = asyncio.Lock()
+
+    async def get_token(self, client: httpx.AsyncClient, base_url: str, force_refresh: bool = False) -> str:
+        async with self._lock:
+            if not force_refresh and self._token and time.monotonic() < self._expires_at:
+                return self._token
+
+            resp = await client.post(
+                f"{base_url}/api/v1/auth/login",
+                json={"email": self.email, "password": self.password},
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Autenticación JWT contra Central falló (HTTP {resp.status_code})",
+                )
+            data = resp.json()
+            token = str(data.get("access_token", "")).strip()
+            if not token:
+                raise HTTPException(status_code=503, detail="Central devolvió token JWT vacío")
+            expires_in = int(data.get("expires_in", 3600))
+            self._expires_at = time.monotonic() + max(expires_in - 30, 5)
+            self._token = token
+            return token
+
+
+async def _authorized_central_request(
+    client: httpx.AsyncClient,
+    token_provider: _CentralTokenProvider,
+    base_url: str,
+    method: str,
+    path: str,
+    **kwargs: object,
+) -> httpx.Response:
+    """Ejecuta una llamada autenticada Bearer hacia Central y renueva el JWT una vez si vence."""
+    raw_headers = kwargs.pop("headers", None)
+    base_headers = dict(raw_headers) if isinstance(raw_headers, dict) else {}
+
+    token = await token_provider.get_token(client, base_url, force_refresh=False)
+    headers = {**base_headers, "Authorization": f"Bearer {token}"}
+    resp = await client.request(method, f"{base_url}{path}", headers=headers, **kwargs)
+    if resp.status_code == 401:
+        token = await token_provider.get_token(client, base_url, force_refresh=True)
+        headers = {**base_headers, "Authorization": f"Bearer {token}"}
+        resp = await client.request(method, f"{base_url}{path}", headers=headers, **kwargs)
+    return resp
+
+
 def apply_tracking_event(session_factory: sessionmaker, store_id: str, event: dict[str, object]) -> bool:
     """Aplica un evento Pub/Sub en SQLite respetando filtro por tienda e idempotencia causal."""
     if event.get("tienda_id") != store_id:
@@ -374,13 +465,17 @@ def create_app(
     enable_registry_heartbeat: bool | None = None,
     discovery_enabled: bool | None = None,
     registry_client: object | None = None,
+    central_auth_email: str | None = None,
+    central_auth_password: str | None = None,
+    tls_ca_cert: str | None = None,
+    enable_startup_reconcile: bool | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI parametrizada para una tienda con SQLite aislado."""
     resolved_store_id = store_id or os.getenv("STORE_ID", "tienda-1")
     resolved_store_name = store_name or os.getenv("STORE_NAME", "Tienda 1 - Indumentaria")
     resolved_rubro = (store_rubro or os.getenv("STORE_RUBRO", "indumentaria")).lower()
     resolved_db_path = db_path or os.getenv("DB_PATH", "/data/tienda.db")
-    resolved_central_url = (central_api_url or os.getenv("CENTRAL_API_URL", "http://central:8000")).rstrip("/")
+    resolved_central_url = (central_api_url or os.getenv("CENTRAL_API_URL", "https://gateway")).rstrip("/")
     resolved_redis_url = redis_url if redis_url is not None else os.getenv("REDIS_URL", "").strip()
     resolved_channel = (
         redis_channel or os.getenv("REDIS_CHANNEL", "enviali:eventos:envios")
@@ -398,6 +493,25 @@ def create_app(
         f"http://{resolved_store_id}:8000"
     )
 
+    default_email = "tienda2@enviali.local" if resolved_store_id == "tienda-2" else "tienda1@enviali.local"
+    default_pw = "tienda234" if resolved_store_id == "tienda-2" else "tienda123"
+    resolved_auth_email = (
+        central_auth_email if central_auth_email is not None else os.getenv("CENTRAL_AUTH_EMAIL", default_email)
+    ).strip()
+    resolved_auth_password = (
+        central_auth_password
+        if central_auth_password is not None
+        else os.getenv("CENTRAL_AUTH_PASSWORD", default_pw)
+    )
+    resolved_ca_cert = (tls_ca_cert if tls_ca_cert is not None else os.getenv("TLS_CA_CERT", "")).strip()
+    run_startup_reconcile = (
+        (http_client is None and bool(resolved_auth_email) and bool(resolved_auth_password))
+        if enable_startup_reconcile is None
+        else enable_startup_reconcile
+    )
+
+    token_provider = _CentralTokenProvider(resolved_auth_email, resolved_auth_password)
+
     db_url = "sqlite:///:memory:" if resolved_db_path == ":memory:" else f"sqlite:///{resolved_db_path}"
     engine = create_engine(
         db_url,
@@ -412,6 +526,79 @@ def create_app(
             productos_count = session.scalar(select(func.count()).select_from(Producto)) or 0
             replicas_count = session.scalar(select(func.count()).select_from(TrackingReplica)) or 0
         return productos_count, replicas_count
+
+    async def _reconciliar_desde_central(client: httpx.AsyncClient) -> dict[str, object]:
+        target_central_url, discovery_source = await resolve_central_url(
+            resolved_central_url,
+            resolved_redis_url,
+            discovery_enabled=use_discovery,
+            registry_client=registry_client,
+        )
+        try:
+            resp = await _authorized_central_request(
+                client,
+                token_provider,
+                target_central_url,
+                "GET",
+                "/api/v1/envios",
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Central devolvió HTTP {resp.status_code} al reconciliar réplicas",
+                )
+            envios = resp.json()
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Nodo Central no disponible al reconciliar ({type(exc).__name__})",
+            ) from exc
+
+        actualizadas = 0
+        omitidas = 0
+        if isinstance(envios, list):
+            for item in envios:
+                if not isinstance(item, dict):
+                    continue
+                tracking = str(item.get("tracking_code", "")).strip()
+                version_val = item.get("version", 0)
+                event = {
+                    "event_id": f"reconcile-{tracking}-v{version_val}",
+                    "tienda_id": item.get("tienda_id"),
+                    "tracking_code": tracking,
+                    "estado": item.get("estado"),
+                    "version": version_val,
+                    "ultima_ubicacion": item.get("ultima_ubicacion"),
+                    "timestamp": item.get("updated_at"),
+                }
+                applied = await asyncio.to_thread(apply_tracking_event, session_factory, resolved_store_id, event)
+                if applied:
+                    actualizadas += 1
+                else:
+                    omitidas += 1
+
+        return {
+            "store_id": resolved_store_id,
+            "discovery_source": discovery_source,
+            "central_url": target_central_url,
+            "central_total": len(envios) if isinstance(envios, list) else 0,
+            "replicas_actualizadas": actualizadas,
+            "replicas_omitidas": omitidas,
+            "reconciliado_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    async def _startup_reconcile_task(client: httpx.AsyncClient) -> None:
+        await asyncio.sleep(2.0)
+        try:
+            res = await _reconciliar_desde_central(client)
+            logger.info(
+                "[%s] Reconciliación inicial: %s actualizadas, %s omitidas",
+                resolved_store_id,
+                res["replicas_actualizadas"],
+                res["replicas_omitidas"],
+            )
+        except (HTTPException, httpx.HTTPError, OSError, ValueError) as exc:
+            logger.warning("[%s] Reconciliación inicial omitida: %s", resolved_store_id, exc)
 
     async def _pubsub_loop() -> None:
         while True:
@@ -514,12 +701,16 @@ def create_app(
         if http_client is not None:
             app_instance.state.http_client = http_client
         else:
-            managed_client = httpx.AsyncClient(timeout=5.0)
+            managed_client = httpx.AsyncClient(timeout=5.0, verify=build_tls_verify(resolved_ca_cert))
             app_instance.state.http_client = managed_client
 
         worker_task: asyncio.Task[None] | None = None
         if run_worker and resolved_redis_url:
             worker_task = asyncio.create_task(_pubsub_loop())
+
+        reconcile_task: asyncio.Task[None] | None = None
+        if run_startup_reconcile:
+            reconcile_task = asyncio.create_task(_startup_reconcile_task(app_instance.state.http_client))
 
         instance_id = socket.gethostname()
         reg_key = f"enviali:registry:{resolved_store_id}:{instance_id}"
@@ -530,6 +721,10 @@ def create_app(
         try:
             yield
         finally:
+            if reconcile_task is not None:
+                reconcile_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await reconcile_task
             if registry_task is not None:
                 registry_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -555,7 +750,10 @@ def create_app(
 
     application = FastAPI(
         title="Enviali - Nodo E-commerce",
-        description=f"API REST parametrizada para nodo e-commerce ({resolved_store_name}).",
+        description=(
+            f"API REST parametrizada para nodo e-commerce ({resolved_store_name}) "
+            "con autenticación JWT, verificación TLS CA, reconciliación y failover SQLite."
+        ),
         version=SERVICE_VERSION,
         openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,
@@ -657,12 +855,12 @@ def create_app(
         responses={
             400: {"description": "Stock insuficiente"},
             404: {"description": "Producto no encontrado"},
-            503: {"description": "Nodo Central no disponible"},
+            503: {"description": "Nodo Central no disponible o falló autenticación JWT"},
         },
         tags=["Checkout"],
     )
     async def realizar_checkout(payload: CheckoutRequest) -> dict[str, object]:
-        """Cotiza y registra envío síncronamente contra Central y guarda la orden local."""
+        """Cotiza y registra envío autenticado con JWT contra Central y guarda la orden local."""
         with session_factory() as session:
             producto = session.scalar(select(Producto).where(Producto.sku == payload.producto_sku))
             if producto is None:
@@ -703,8 +901,12 @@ def create_app(
                 )
             cotizacion = cot_resp.json()
 
-            env_resp = await client.post(
-                f"{target_central_url}/api/v1/envios",
+            env_resp = await _authorized_central_request(
+                client,
+                token_provider,
+                target_central_url,
+                "POST",
+                "/api/v1/envios",
                 json={
                     "tienda_id": resolved_store_id,
                     "orden_externa_id": orden_externa_id,
@@ -825,6 +1027,59 @@ def create_app(
             if replica is None:
                 raise HTTPException(status_code=404, detail="Tracking no encontrado en réplica local")
             return _serialize_replica(replica, resolved_store_id)
+
+    @application.post(
+        "/replica/reconciliar",
+        response_model=ReconciliacionResponse,
+        responses={503: {"description": "Nodo Central no disponible o falló autenticación JWT"}},
+        tags=["Tracking"],
+    )
+    async def reconciliar_replicas() -> dict[str, object]:
+        """Reconcilia explícitamente las réplicas SQLite locales contra el Nodo Central."""
+        client: httpx.AsyncClient = application.state.http_client
+        return await _reconciliar_desde_central(client)
+
+    @application.get(
+        "/failover/status",
+        response_model=FailoverStatusResponse,
+        tags=["Tracking"],
+    )
+    async def estado_failover() -> dict[str, object]:
+        """Informa la disponibilidad de Central y el modo de contingencia SQLite local."""
+        with session_factory() as session:
+            replicas_disponibles = session.scalar(select(func.count()).select_from(TrackingReplica)) or 0
+            last_sync = session.scalar(select(func.max(TrackingReplica.sincronizado_at)))
+
+        target_central_url, discovery_source = await resolve_central_url(
+            resolved_central_url,
+            resolved_redis_url,
+            discovery_enabled=use_discovery,
+            registry_client=registry_client,
+        )
+        client: httpx.AsyncClient = application.state.http_client
+
+        central_available = False
+        detail = "Nodo Central operativo"
+        try:
+            resp = await client.get(f"{target_central_url}/health/ready", timeout=1.5)
+            if resp.status_code == 200:
+                central_available = True
+            else:
+                detail = f"Central respondió HTTP {resp.status_code}; failover SQLite activo"
+        except (httpx.HTTPError, ValueError) as exc:
+            detail = f"Central inaccesible ({type(exc).__name__}); failover SQLite activo"
+
+        return {
+            "store_id": resolved_store_id,
+            "central_url": target_central_url,
+            "discovery_source": discovery_source,
+            "central_available": central_available,
+            "failover_active": not central_available,
+            "mode": "normal" if central_available else "failover_sqlite",
+            "replicas_disponibles": replicas_disponibles,
+            "last_sync_at": last_sync.isoformat() if last_sync is not None else None,
+            "detail": detail,
+        }
 
     return application
 
