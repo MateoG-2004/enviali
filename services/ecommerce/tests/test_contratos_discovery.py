@@ -84,14 +84,20 @@ def test_resolve_central_url_and_fallback() -> None:
 
 
 def test_checkout_uses_discovered_central_url(tmp_path: Path) -> None:
-    """POST /checkout usa la URL de central descubierta desde Redis Registry."""
+    """POST /checkout usa la URL de central descubierta desde Redis Registry con JWT."""
     seen_hosts: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_hosts.append(f"{request.url.host}:{request.url.port}")
+        if request.url.path == "/api/v1/auth/login":
+            return httpx.Response(
+                200,
+                json={"access_token": "tok-disc", "token_type": "bearer", "expires_in": 3600},
+            )
         if request.url.path == "/api/v1/cotizar":
             return httpx.Response(200, json={"zona_codigo": 1, "costo_total": 3500.0})
         if request.url.path == "/api/v1/envios":
+            assert request.headers.get("authorization") == "Bearer tok-disc"
             return httpx.Response(
                 201,
                 json={
@@ -119,6 +125,7 @@ def test_checkout_uses_discovered_central_url(tmp_path: Path) -> None:
         enable_registry_heartbeat=False,
         discovery_enabled=True,
         registry_client=fake_reg,
+        enable_startup_reconcile=False,
     )
     with TestClient(app) as client:
         resp = client.post(
@@ -133,11 +140,11 @@ def test_checkout_uses_discovered_central_url(tmp_path: Path) -> None:
         )
     assert resp.status_code == 201
     assert resp.json()["discovery_source"] == "redis_registry"
-    assert seen_hosts == ["central-m4:8000", "central-m4:8000"]
+    assert seen_hosts == ["central-m4:8000", "central-m4:8000", "central-m4:8000"]
 
 
 def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
-    """Valida esquema OpenAPI 0.4.0, coincidencia con contracts/ y rechazo 422."""
+    """Valida esquema OpenAPI 0.5.0, coincidencia con contracts/ y rechazo 422."""
     app = create_app(
         "tienda-1",
         "Tienda 1 - Indumentaria",
@@ -145,10 +152,19 @@ def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
         str(tmp_path / "m4_openapi.db"),
         enable_pubsub_worker=False,
         enable_registry_heartbeat=False,
+        enable_startup_reconcile=False,
     )
     schema = app.openapi()
-    assert schema["info"]["version"] == "0.4.0"
-    for path in ("/health/live", "/health/ready", "/productos", "/checkout", "/replica/tracking/{tracking_code}"):
+    assert schema["info"]["version"] == "0.5.0"
+    for path in (
+        "/health/live",
+        "/health/ready",
+        "/productos",
+        "/checkout",
+        "/replica/tracking/{tracking_code}",
+        "/replica/reconciliar",
+        "/failover/status",
+    ):
         assert path in schema["paths"]
 
     parents = Path(__file__).resolve().parents

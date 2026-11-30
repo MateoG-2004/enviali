@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Enviali - Nodo E-commerce",
-    "description": "API REST parametrizada para nodo e-commerce (Tienda 1 - Indumentaria).",
-    "version": "0.4.0"
+    "description": "API REST parametrizada para nodo e-commerce (Tienda 1 - Indumentaria) con autenticación JWT, verificación TLS CA, reconciliación y failover SQLite.",
+    "version": "0.5.0"
   },
   "paths": {
     "/health/live": {
@@ -126,7 +126,7 @@
           "Checkout"
         ],
         "summary": "Realizar Checkout",
-        "description": "Cotiza y registra envío síncronamente contra Central y guarda la orden local.",
+        "description": "Cotiza y registra envío autenticado con JWT contra Central y guarda la orden local.",
         "operationId": "realizar_checkout_checkout_post",
         "requestBody": {
           "content": {
@@ -156,7 +156,7 @@
             "description": "Producto no encontrado"
           },
           "503": {
-            "description": "Nodo Central no disponible"
+            "description": "Nodo Central no disponible o falló autenticación JWT"
           },
           "422": {
             "description": "Validation Error",
@@ -262,6 +262,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/replica/reconciliar": {
+      "post": {
+        "tags": [
+          "Tracking"
+        ],
+        "summary": "Reconciliar Replicas",
+        "description": "Reconcilia explícitamente las réplicas SQLite locales contra el Nodo Central.",
+        "operationId": "reconciliar_replicas_replica_reconciliar_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliacionResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Nodo Central no disponible o falló autenticación JWT"
+          }
+        }
+      }
+    },
+    "/failover/status": {
+      "get": {
+        "tags": [
+          "Tracking"
+        ],
+        "summary": "Estado Failover",
+        "description": "Informa la disponibilidad de Central y el modo de contingencia SQLite local.",
+        "operationId": "estado_failover_failover_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailoverStatusResponse"
                 }
               }
             }
@@ -391,6 +438,66 @@
         ],
         "title": "CheckoutResponse",
         "description": "Confirmación de orden local, tracking asignado y origen de discovery."
+      },
+      "FailoverStatusResponse": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "central_url": {
+            "type": "string",
+            "title": "Central Url"
+          },
+          "discovery_source": {
+            "type": "string",
+            "title": "Discovery Source"
+          },
+          "central_available": {
+            "type": "boolean",
+            "title": "Central Available"
+          },
+          "failover_active": {
+            "type": "boolean",
+            "title": "Failover Active"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "replicas_disponibles": {
+            "type": "integer",
+            "title": "Replicas Disponibles"
+          },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync At"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "central_url",
+          "discovery_source",
+          "central_available",
+          "failover_active",
+          "mode",
+          "replicas_disponibles",
+          "detail"
+        ],
+        "title": "FailoverStatusResponse",
+        "description": "Estado operativo de contingencia y disponibilidad del Nodo Central."
       },
       "HTTPValidationError": {
         "properties": {
@@ -533,7 +640,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "0.4.0"
+            "default": "0.5.0"
           }
         },
         "type": "object",
@@ -659,6 +766,50 @@
         ],
         "title": "ProductoResponse",
         "description": "Producto disponible en el catálogo local de la tienda."
+      },
+      "ReconciliacionResponse": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "discovery_source": {
+            "type": "string",
+            "title": "Discovery Source"
+          },
+          "central_url": {
+            "type": "string",
+            "title": "Central Url"
+          },
+          "central_total": {
+            "type": "integer",
+            "title": "Central Total"
+          },
+          "replicas_actualizadas": {
+            "type": "integer",
+            "title": "Replicas Actualizadas"
+          },
+          "replicas_omitidas": {
+            "type": "integer",
+            "title": "Replicas Omitidas"
+          },
+          "reconciliado_at": {
+            "type": "string",
+            "title": "Reconciliado At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "discovery_source",
+          "central_url",
+          "central_total",
+          "replicas_actualizadas",
+          "replicas_omitidas",
+          "reconciliado_at"
+        ],
+        "title": "ReconciliacionResponse",
+        "description": "Resultado de reconciliación explícita de réplicas SQLite contra Central."
       },
       "TrackingReplicaResponse": {
         "properties": {
@@ -790,11 +941,11 @@
     },
     {
       "name": "Checkout",
-      "description": "Cotización y alta síncrona vía discovery contra Central."
+      "description": "Cotización y alta síncrona autenticada vía discovery contra Central."
     },
     {
       "name": "Tracking",
-      "description": "Réplica local SQLite sincronizada por Redis Pub/Sub."
+      "description": "Réplica local SQLite, reconciliación post-fallo y estado de failover."
     }
   ]
 }
