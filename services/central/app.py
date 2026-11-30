@@ -1,11 +1,12 @@
-"""Servicio FastAPI del Nodo Central de Enviali (Módulos 2, 3 y 4 Middleware)."""
+"""Servicio FastAPI del Nodo Central de Enviali (Módulos 2, 3, 4 y 5 Seguridad)."""
 
 import asyncio
 from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -13,12 +14,16 @@ import secrets
 import socket
 import uuid
 
-from fastapi import FastAPI, HTTPException
+import bcrypt
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import jwt
 from pydantic import BaseModel, Field
 import redis
 import redis.asyncio as redis_async
 from redis.exceptions import RedisError
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
@@ -35,7 +40,10 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 logger = logging.getLogger("enviali.central")
 
-SERVICE_VERSION = "0.4.0"
+SERVICE_VERSION = "0.5.0"
+JWT_ALGORITHM = "HS256"
+DEFAULT_JWT_SECRET = "enviali-dev-jwt-secret-key-min-32-bytes"
+ROLES_VALIDOS: frozenset[str] = frozenset({"ADMIN", "TIENDA", "CHOFER"})
 
 TRANSICIONES_VALIDAS: dict[str, set[str]] = {
     "CREADO": {"DESPACHADO_TIENDA"},
@@ -47,14 +55,30 @@ ESTADOS_VALIDOS: frozenset[str] = frozenset(TRANSICIONES_VALIDAS.keys())
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Sondas de liveness, readiness y estado del nodo."},
+    {"name": "Seguridad", "description": "Autenticación JWT Bearer, identidades y control de acceso RBAC."},
     {"name": "Tarifas", "description": "Cotización volumétrica y zonal síncrona."},
-    {"name": "Envíos", "description": "Alta, consulta y transición optimista de envíos."},
+    {"name": "Envíos", "description": "Alta, consulta, doble check, OTP/PIN y transición optimista de envíos."},
     {"name": "Service Registry", "description": "Descubrimiento dinámico de instancias en Redis."},
 ]
 
 
 class Base(DeclarativeBase):
     """Base declarativa ORM para el Nodo Central."""
+
+
+class Usuario(Base):
+    """Identidad autenticada en PostgreSQL con rol RBAC y vínculo opcional a tienda."""
+
+    __tablename__ = "usuarios"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    nombre: Mapped[str] = mapped_column(String(120), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    rol: Mapped[str] = mapped_column(String(20), nullable=False)
+    tienda_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    activo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TarifaZona(Base):
@@ -117,6 +141,44 @@ SEED_TARIFAS: tuple[tuple[int, str, Decimal, Decimal, Decimal], ...] = (
 )
 
 
+class LoginRequest(BaseModel):
+    """Credenciales para emisión de token JWT Bearer."""
+
+    email: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=4, max_length=128)
+
+
+class UsuarioCreateRequest(BaseModel):
+    """Solicitud de alta de usuario por perfil ADMIN."""
+
+    email: str = Field(min_length=3, max_length=120)
+    nombre: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=6, max_length=128)
+    rol: str = Field(min_length=4, max_length=20)
+    tienda_id: str | None = Field(default=None, max_length=40)
+
+
+class UsuarioResponse(BaseModel):
+    """Representación pública de identidad autenticada (sin hash de clave)."""
+
+    id: int
+    email: str
+    nombre: str
+    rol: str
+    tienda_id: str | None = None
+    activo: bool
+    created_at: str
+
+
+class TokenResponse(BaseModel):
+    """Respuesta de login exitoso con token JWT Bearer."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UsuarioResponse
+
+
 class CotizacionRequest(BaseModel):
     """Solicitud síncrona de cálculo tarifario volumétrico y zonal."""
 
@@ -141,11 +203,21 @@ class EnvioCreateRequest(BaseModel):
 
 
 class EstadoUpdateRequest(BaseModel):
-    """Mutación de estado protegida por control optimista de versión."""
+    """Mutación de estado protegida por JWT, RBAC, versión optimista y OTP para entrega."""
 
     nuevo_estado: str = Field(min_length=3, max_length=32)
     version_esperada: int = Field(ge=1)
-    actor_rol: str = Field(default="OPERADOR", min_length=2, max_length=32)
+    actor_rol: str | None = Field(default=None, min_length=2, max_length=32)
+    ultima_ubicacion: str | None = Field(default=None, max_length=120)
+    observacion: str = Field(default="", max_length=240)
+    otp_pin: str | None = Field(default=None, pattern=r"^\d{4}$")
+
+
+class EntregarEnvioRequest(BaseModel):
+    """Confirmación presencial de entrega mediante OTP/PIN de 4 dígitos y control optimista."""
+
+    version_esperada: int = Field(ge=1)
+    otp_pin: str = Field(pattern=r"^\d{4}$")
     ultima_ubicacion: str | None = Field(default=None, max_length=120)
     observacion: str = Field(default="", max_length=240)
 
@@ -276,6 +348,38 @@ class ServiceDiscoveryResponse(BaseModel):
     instances: list[RegistryInstanceResponse]
 
 
+def _hash_password(plain: str) -> str:
+    return bcrypt.hashpw(plain.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+
+def _verify_password(plain: str, password_hash: str) -> bool:
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:
+        return False
+
+
+def _serializar_usuario(usuario: Usuario) -> dict[str, object]:
+    return {
+        "id": usuario.id,
+        "email": usuario.email,
+        "nombre": usuario.nombre,
+        "rol": usuario.rol,
+        "tienda_id": usuario.tienda_id,
+        "activo": usuario.activo,
+        "created_at": usuario.created_at.isoformat(),
+    }
+
+
+def _build_seed_usuarios() -> tuple[tuple[str, str, str, str, str | None], ...]:
+    return (
+        ("admin@enviali.local", "Administrador Enviali", os.getenv("ADMIN_PASSWORD", "admin123"), "ADMIN", None),
+        ("tienda1@enviali.local", "Tienda 1 - Indumentaria", os.getenv("TIENDA1_PASSWORD", "tienda123"), "TIENDA", "tienda-1"),
+        ("tienda2@enviali.local", "Tienda 2 - Alimentos", os.getenv("TIENDA2_PASSWORD", "tienda234"), "TIENDA", "tienda-2"),
+        ("chofer@enviali.local", "Chofer Logística Enviali", os.getenv("CHOFER_PASSWORD", "chofer123"), "CHOFER", None),
+    )
+
+
 def _calcular_cotizacion(
     tarifa: TarifaZona,
     largo_cm: Decimal,
@@ -373,6 +477,8 @@ def create_app(
     publisher: Callable[[dict[str, object]], bool] | None = None,
     enable_registry_heartbeat: bool | None = None,
     registry_client: object | None = None,
+    jwt_secret: str | None = None,
+    jwt_expire_minutes: int | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI del Nodo Central conectada a su BD aislada."""
     url = database_url or os.getenv("DATABASE_URL", "sqlite:///./central_local.db")
@@ -387,6 +493,80 @@ def create_app(
     heartbeat_seconds = max(int(os.getenv("REGISTRY_HEARTBEAT_SECONDS", "5")), 1)
     advertise_url = os.getenv("SERVICE_ADVERTISE_URL", "http://central:8000").strip() or "http://central:8000"
     run_registry = bool(resolved_redis_url) if enable_registry_heartbeat is None else enable_registry_heartbeat
+
+    raw_jwt_secret = jwt_secret if jwt_secret is not None else os.getenv("JWT_SECRET", DEFAULT_JWT_SECRET)
+    resolved_jwt_secret = raw_jwt_secret.strip() or DEFAULT_JWT_SECRET
+    resolved_jwt_expire_minutes = max(
+        int(jwt_expire_minutes if jwt_expire_minutes is not None else os.getenv("JWT_EXPIRE_MINUTES", "60")),
+        1,
+    )
+
+    bearer_scheme = HTTPBearer(auto_error=False)
+
+    def _create_access_token(usuario: Usuario) -> tuple[str, int]:
+        now = datetime.now(timezone.utc)
+        expires_in = resolved_jwt_expire_minutes * 60
+        exp = now + timedelta(seconds=expires_in)
+        payload = {
+            "sub": usuario.email,
+            "uid": usuario.id,
+            "rol": usuario.rol,
+            "tienda_id": usuario.tienda_id,
+            "iat": int(now.timestamp()),
+            "exp": int(exp.timestamp()),
+        }
+        token = jwt.encode(payload, resolved_jwt_secret, algorithm=JWT_ALGORITHM)
+        return token, expires_in
+
+    def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> Usuario:
+        """Valida el token Bearer JWT y carga el usuario activo desde PostgreSQL."""
+        auth_headers = {"WWW-Authenticate": "Bearer"}
+        if credentials is None or credentials.scheme.lower() != "bearer":
+            raise HTTPException(
+                status_code=401,
+                detail="Autenticación Bearer JWT requerida",
+                headers=auth_headers,
+            )
+
+        try:
+            decoded = jwt.decode(
+                credentials.credentials,
+                resolved_jwt_secret,
+                algorithms=[JWT_ALGORITHM],
+            )
+        except jwt.PyJWTError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail="Token JWT inválido o expirado",
+                headers=auth_headers,
+            ) from exc
+
+        email = decoded.get("sub")
+        if not isinstance(email, str) or not email:
+            raise HTTPException(status_code=401, detail="Token JWT inválido", headers=auth_headers)
+
+        with session_factory() as session:
+            usuario = session.scalar(select(Usuario).where(Usuario.email == email))
+            if usuario is None or not usuario.activo:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Usuario inexistente o inactivo",
+                    headers=auth_headers,
+                )
+            return usuario
+
+    def require_roles(*allowed_roles: str) -> Callable[[Usuario], Usuario]:
+        allowed_set = frozenset(allowed_roles)
+
+        def _checker(current_user: Usuario = Depends(get_current_user)) -> Usuario:
+            if current_user.rol not in allowed_set:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Permiso denegado para rol {current_user.rol}",
+                )
+            return current_user
+
+        return _checker
 
     def _check_db_ready() -> tuple[int, int]:
         with session_factory() as session:
@@ -421,7 +601,7 @@ def create_app(
                         "docs_url": "/docs",
                         "status": "ready",
                         "version": SERVICE_VERSION,
-                        "metadata": {"role": "central-core"},
+                        "metadata": {"role": "central-core", "tls": advertise_url.startswith("https://")},
                         "registered_at": registered_at,
                         "last_heartbeat": datetime.now(timezone.utc).isoformat(),
                     }
@@ -441,9 +621,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
         Base.metadata.create_all(bind=engine)
+        ahora = datetime.now(timezone.utc)
         with session_factory() as session:
-            existentes = set(session.scalars(select(TarifaZona.zona_codigo)))
-            faltantes = [
+            existentes_tarifas = set(session.scalars(select(TarifaZona.zona_codigo)))
+            faltantes_tarifas = [
                 TarifaZona(
                     zona_codigo=codigo,
                     nombre_zona=nombre,
@@ -452,10 +633,29 @@ def create_app(
                     precio_por_kg=por_kg,
                 )
                 for codigo, nombre, base, mult, por_kg in SEED_TARIFAS
-                if codigo not in existentes
+                if codigo not in existentes_tarifas
             ]
-            if faltantes:
-                session.add_all(faltantes)
+            if faltantes_tarifas:
+                session.add_all(faltantes_tarifas)
+
+            existentes_emails = set(session.scalars(select(Usuario.email)))
+            faltantes_usuarios = [
+                Usuario(
+                    email=email,
+                    nombre=nombre,
+                    password_hash=_hash_password(plain_pw),
+                    rol=rol,
+                    tienda_id=tid,
+                    activo=True,
+                    created_at=ahora,
+                )
+                for email, nombre, plain_pw, rol, tid in _build_seed_usuarios()
+                if email not in existentes_emails
+            ]
+            if faltantes_usuarios:
+                session.add_all(faltantes_usuarios)
+
+            if faltantes_tarifas or faltantes_usuarios:
                 session.commit()
 
         instance_id = socket.gethostname()
@@ -486,7 +686,10 @@ def create_app(
 
     application = FastAPI(
         title="Enviali - Nodo Central",
-        description="API REST del Nodo Central de Enviali: tarifas, envíos, control optimista y Service Registry.",
+        description=(
+            "API REST del Nodo Central de Enviali: tarifas, envíos, control optimista, "
+            "Service Registry y seguridad JWT/RBAC con verificación OTP/PIN."
+        ),
         version=SERVICE_VERSION,
         openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,
@@ -550,6 +753,89 @@ def create_app(
         }
 
     @application.post(
+        "/api/v1/auth/login",
+        response_model=TokenResponse,
+        responses={401: {"description": "Credenciales inválidas o usuario inactivo"}},
+        tags=["Seguridad"],
+    )
+    def auth_login(payload: LoginRequest) -> dict[str, object]:
+        """Autentica credenciales contra bcrypt y emite un JWT Bearer HS256."""
+        email_norm = payload.email.strip().lower()
+        with session_factory() as session:
+            usuario = session.scalar(select(Usuario).where(Usuario.email == email_norm))
+            if usuario is None or not usuario.activo or not _verify_password(payload.password, usuario.password_hash):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Credenciales inválidas",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            token, expires_in = _create_access_token(usuario)
+            return {
+                "access_token": token,
+                "token_type": "bearer",
+                "expires_in": expires_in,
+                "user": _serializar_usuario(usuario),
+            }
+
+    @application.get(
+        "/api/v1/auth/me",
+        response_model=UsuarioResponse,
+        responses={401: {"description": "Token ausente, inválido o expirado"}},
+        tags=["Seguridad"],
+    )
+    def auth_me(current_user: Usuario = Depends(get_current_user)) -> dict[str, object]:
+        """Devuelve el perfil autenticado asociado al JWT vigente."""
+        return _serializar_usuario(current_user)
+
+    @application.post(
+        "/api/v1/auth/usuarios",
+        status_code=201,
+        response_model=UsuarioResponse,
+        responses={
+            400: {"description": "Rol o tienda_id inválidos"},
+            401: {"description": "Token ausente o inválido"},
+            403: {"description": "Requiere rol ADMIN"},
+            409: {"description": "Email ya registrado"},
+        },
+        tags=["Seguridad"],
+    )
+    def crear_usuario(
+        payload: UsuarioCreateRequest,
+        _admin: Usuario = Depends(require_roles("ADMIN")),
+    ) -> dict[str, object]:
+        """Registra una nueva identidad operativa (exclusivo ADMIN)."""
+        rol_norm = payload.rol.strip().upper()
+        if rol_norm not in ROLES_VALIDOS:
+            raise HTTPException(status_code=400, detail=f"Rol inválido: {payload.rol}")
+
+        tienda_norm = payload.tienda_id.strip() if payload.tienda_id else None
+        if rol_norm == "TIENDA" and not tienda_norm:
+            raise HTTPException(status_code=400, detail="tienda_id es obligatorio para el rol TIENDA")
+        if rol_norm != "TIENDA":
+            tienda_norm = None
+
+        email_norm = payload.email.strip().lower()
+        ahora = datetime.now(timezone.utc)
+        with session_factory() as session:
+            existente = session.scalar(select(Usuario).where(Usuario.email == email_norm))
+            if existente is not None:
+                raise HTTPException(status_code=409, detail=f"El usuario {email_norm} ya existe")
+
+            nuevo = Usuario(
+                email=email_norm,
+                nombre=payload.nombre.strip(),
+                password_hash=_hash_password(payload.password),
+                rol=rol_norm,
+                tienda_id=tienda_norm,
+                activo=True,
+                created_at=ahora,
+            )
+            session.add(nuevo)
+            session.commit()
+            session.refresh(nuevo)
+            return _serializar_usuario(nuevo)
+
+    @application.post(
         "/api/v1/cotizar",
         response_model=CotizacionResponse,
         responses={404: {"description": "Zona tarifaria no encontrada"}},
@@ -573,11 +859,24 @@ def create_app(
         "/api/v1/envios",
         status_code=201,
         response_model=EnvioCreateResponse,
-        responses={404: {"description": "Zona tarifaria no encontrada"}},
+        responses={
+            401: {"description": "Token ausente o inválido"},
+            403: {"description": "Rol o tienda_id no autorizado"},
+            404: {"description": "Zona tarifaria no encontrada"},
+        },
         tags=["Envíos"],
     )
-    def crear_envio(payload: EnvioCreateRequest) -> dict[str, object]:
-        """Registra un envío con versión inicial 1, genera OTP y publica evento Pub/Sub."""
+    def crear_envio(
+        payload: EnvioCreateRequest,
+        current_user: Usuario = Depends(require_roles("TIENDA", "ADMIN")),
+    ) -> dict[str, object]:
+        """Registra un envío autenticado con versión inicial 1, OTP y evento Pub/Sub."""
+        if current_user.rol == "TIENDA" and payload.tienda_id != current_user.tienda_id:
+            raise HTTPException(
+                status_code=403,
+                detail="No autorizado a crear envíos para otra tienda",
+            )
+
         ahora = datetime.now(timezone.utc)
         tracking_code = f"ENV-{uuid.uuid4().hex[:8].upper()}"
         otp_pin = f"{secrets.randbelow(10000):04d}"
@@ -622,8 +921,8 @@ def create_app(
                     estado_anterior=None,
                     estado_nuevo="CREADO",
                     version_resultante=1,
-                    actor_rol="TIENDA",
-                    observacion=f"Envío registrado desde {payload.tienda_id}",
+                    actor_rol=current_user.rol,
+                    observacion=f"Envío registrado desde {payload.tienda_id} ({current_user.email})",
                     timestamp=ahora,
                 )
             )
@@ -646,11 +945,24 @@ def create_app(
         res["evento_publicado"] = publicado
         return res
 
-    @application.get("/api/v1/envios", response_model=list[EnvioResponse], tags=["Envíos"])
-    def listar_envios() -> list[dict[str, object]]:
-        """Lista los últimos envíos registrados en PostgreSQL."""
+    @application.get(
+        "/api/v1/envios",
+        response_model=list[EnvioResponse],
+        responses={
+            401: {"description": "Token ausente o inválido"},
+            403: {"description": "Rol sin permiso de listado"},
+        },
+        tags=["Envíos"],
+    )
+    def listar_envios(
+        current_user: Usuario = Depends(require_roles("ADMIN", "CHOFER", "TIENDA")),
+    ) -> list[dict[str, object]]:
+        """Lista los últimos envíos filtrados según rol e identidad multi-tenant."""
         with session_factory() as session:
-            rows = session.scalars(select(Envio).order_by(Envio.id.desc()).limit(50)).all()
+            stmt = select(Envio)
+            if current_user.rol == "TIENDA":
+                stmt = stmt.where(Envio.tienda_id == current_user.tienda_id)
+            rows = session.scalars(stmt.order_by(Envio.id.desc()).limit(50)).all()
             return [_serializar_envio(e) for e in rows]
 
     @application.get(
@@ -660,7 +972,7 @@ def create_app(
         tags=["Envíos"],
     )
     def obtener_envio(tracking_code: str) -> dict[str, object]:
-        """Obtiene el estado actual y la bitácora histórica de un envío."""
+        """Obtiene el estado actual y la bitácora histórica pública de un envío."""
         with session_factory() as session:
             envio = session.scalar(select(Envio).where(Envio.tracking_code == tracking_code))
             if envio is None:
@@ -684,20 +996,36 @@ def create_app(
             ]
             return data
 
-    @application.patch(
-        "/api/v1/envios/{tracking_code}/estado",
-        response_model=EnvioUpdateResponse,
-        responses={
-            400: {"description": "Estado o transición inválida"},
-            404: {"description": "Envío no encontrado"},
-            409: {"description": "Conflicto de concurrencia por versión"},
-        },
-        tags=["Envíos"],
-    )
-    def actualizar_estado(tracking_code: str, payload: EstadoUpdateRequest) -> dict[str, object]:
-        """Actualiza estado usando control optimista por columna version (409 en colisión)."""
-        if payload.nuevo_estado not in ESTADOS_VALIDOS:
-            raise HTTPException(status_code=400, detail=f"Estado inválido: {payload.nuevo_estado}")
+    def _verificar_rbac_transicion(user: Usuario, actual: Envio, nuevo_estado: str) -> None:
+        if nuevo_estado == "DESPACHADO_TIENDA":
+            if user.rol == "ADMIN":
+                return
+            if user.rol == "TIENDA" and user.tienda_id == actual.tienda_id:
+                return
+            raise HTTPException(
+                status_code=403,
+                detail="Solo la tienda propietaria o ADMIN puede despachar este envío",
+            )
+        if nuevo_estado in {"EN_TRANSITO", "ENTREGADO"}:
+            if user.rol in {"CHOFER", "ADMIN"}:
+                return
+            raise HTTPException(
+                status_code=403,
+                detail=f"Solo CHOFER o ADMIN puede ejecutar transición a {nuevo_estado}",
+            )
+        raise HTTPException(status_code=403, detail=f"Transición no autorizada para rol {user.rol}")
+
+    def _aplicar_transicion_estado(
+        tracking_code: str,
+        nuevo_estado: str,
+        version_esperada: int,
+        current_user: Usuario,
+        ultima_ubicacion: str | None = None,
+        observacion: str = "",
+        otp_pin: str | None = None,
+    ) -> dict[str, object]:
+        if nuevo_estado not in ESTADOS_VALIDOS:
+            raise HTTPException(status_code=400, detail=f"Estado inválido: {nuevo_estado}")
 
         ahora = datetime.now(timezone.utc)
         with session_factory() as session:
@@ -705,32 +1033,46 @@ def create_app(
             if actual is None:
                 raise HTTPException(status_code=404, detail="Envío no encontrado")
 
-            if actual.version != payload.version_esperada:
+            _verificar_rbac_transicion(current_user, actual, nuevo_estado)
+
+            if actual.version != version_esperada:
                 raise HTTPException(
                     status_code=409,
                     detail={
                         "error": "version_conflict",
                         "message": "Conflicto de concurrencia: el envío fue modificado por otra operación",
                         "tracking_code": tracking_code,
-                        "version_esperada": payload.version_esperada,
+                        "version_esperada": version_esperada,
                         "version_actual": actual.version,
                         "estado_actual": actual.estado,
                     },
                 )
 
             permitidos = TRANSICIONES_VALIDAS.get(actual.estado, set())
-            if payload.nuevo_estado not in permitidos:
+            if nuevo_estado not in permitidos:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Transición no permitida: {actual.estado} -> {payload.nuevo_estado}",
+                    detail=f"Transición no permitida: {actual.estado} -> {nuevo_estado}",
                 )
 
-            nueva_ubicacion = payload.ultima_ubicacion or actual.ultima_ubicacion
+            if nuevo_estado == "ENTREGADO":
+                pin = (otp_pin or "").strip()
+                pin_hash = hashlib.sha256(pin.encode("utf-8")).hexdigest() if pin else ""
+                if not pin or not hmac.compare_digest(actual.otp_hash, pin_hash):
+                    raise HTTPException(
+                        status_code=403,
+                        detail={
+                            "error": "invalid_otp",
+                            "message": "OTP/PIN de 4 dígitos requerido o inválido",
+                        },
+                    )
+
+            nueva_ubicacion = ultima_ubicacion or actual.ultima_ubicacion
             stmt = (
                 update(Envio)
-                .where(Envio.tracking_code == tracking_code, Envio.version == payload.version_esperada)
+                .where(Envio.tracking_code == tracking_code, Envio.version == version_esperada)
                 .values(
-                    estado=payload.nuevo_estado,
+                    estado=nuevo_estado,
                     version=Envio.version + 1,
                     ultima_ubicacion=nueva_ubicacion,
                     updated_at=ahora,
@@ -746,21 +1088,21 @@ def create_app(
                         "error": "version_conflict",
                         "message": "Conflicto de concurrencia: el envío fue modificado simultáneamente",
                         "tracking_code": tracking_code,
-                        "version_esperada": payload.version_esperada,
+                        "version_esperada": version_esperada,
                         "version_actual": refrescado.version if refrescado else None,
                         "estado_actual": refrescado.estado if refrescado else None,
                     },
                 )
 
-            nueva_version = payload.version_esperada + 1
+            nueva_version = version_esperada + 1
             session.add(
                 HistorialEstado(
                     envio_id=actual.id,
                     estado_anterior=actual.estado,
-                    estado_nuevo=payload.nuevo_estado,
+                    estado_nuevo=nuevo_estado,
                     version_resultante=nueva_version,
-                    actor_rol=payload.actor_rol,
-                    observacion=payload.observacion or f"Transición a {payload.nuevo_estado}",
+                    actor_rol=current_user.rol,
+                    observacion=observacion or f"Transición a {nuevo_estado} ({current_user.email})",
                     timestamp=ahora,
                 )
             )
@@ -782,6 +1124,62 @@ def create_app(
         res = _serializar_envio(actualizado)
         res["evento_publicado"] = publicado
         return res
+
+    @application.patch(
+        "/api/v1/envios/{tracking_code}/estado",
+        response_model=EnvioUpdateResponse,
+        responses={
+            400: {"description": "Estado o transición inválida"},
+            401: {"description": "Token ausente o inválido"},
+            403: {"description": "Rol no autorizado o OTP/PIN inválido"},
+            404: {"description": "Envío no encontrado"},
+            409: {"description": "Conflicto de concurrencia por versión"},
+        },
+        tags=["Envíos"],
+    )
+    def actualizar_estado(
+        tracking_code: str,
+        payload: EstadoUpdateRequest,
+        current_user: Usuario = Depends(get_current_user),
+    ) -> dict[str, object]:
+        """Actualiza estado aplicando RBAC, doble check, OTP en entrega y control optimista."""
+        return _aplicar_transicion_estado(
+            tracking_code=tracking_code,
+            nuevo_estado=payload.nuevo_estado,
+            version_esperada=payload.version_esperada,
+            current_user=current_user,
+            ultima_ubicacion=payload.ultima_ubicacion,
+            observacion=payload.observacion,
+            otp_pin=payload.otp_pin,
+        )
+
+    @application.post(
+        "/api/v1/envios/{tracking_code}/entregar",
+        response_model=EnvioUpdateResponse,
+        responses={
+            400: {"description": "Transición inválida hacia ENTREGADO"},
+            401: {"description": "Token ausente o inválido"},
+            403: {"description": "Requiere CHOFER/ADMIN y OTP/PIN válido de 4 dígitos"},
+            404: {"description": "Envío no encontrado"},
+            409: {"description": "Conflicto de concurrencia por versión"},
+        },
+        tags=["Envíos"],
+    )
+    def entregar_envio(
+        tracking_code: str,
+        payload: EntregarEnvioRequest,
+        current_user: Usuario = Depends(require_roles("CHOFER", "ADMIN")),
+    ) -> dict[str, object]:
+        """Confirma la entrega final en destino verificando OTP/PIN de 4 dígitos y versión."""
+        return _aplicar_transicion_estado(
+            tracking_code=tracking_code,
+            nuevo_estado="ENTREGADO",
+            version_esperada=payload.version_esperada,
+            current_user=current_user,
+            ultima_ubicacion=payload.ultima_ubicacion or "Entregado en destino",
+            observacion=payload.observacion or "Entrega validada con OTP/PIN",
+            otp_pin=payload.otp_pin,
+        )
 
     async def _query_registry(pattern: str) -> list[dict[str, object]]:
         if registry_client is not None:

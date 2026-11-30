@@ -87,7 +87,7 @@ def test_cotizacion_volumetrica_y_peso_real(tmp_path: Path) -> None:
 
 
 def test_crear_envio_publica_evento_y_transiciona(tmp_path: Path) -> None:
-    """Verifica alta de envío, captura del evento Pub/Sub y bitácora de historial."""
+    """Verifica alta de envío autenticada, captura Pub/Sub y bitácora de historial."""
     db_url = f"sqlite:///{tmp_path / 'central_envios.db'}"
     eventos_publicados: list[dict[str, object]] = []
 
@@ -95,9 +95,17 @@ def test_crear_envio_publica_evento_y_transiciona(tmp_path: Path) -> None:
         eventos_publicados.append(event)
         return True
 
-    with TestClient(create_app(db_url, publisher=fake_publisher)) as client:
+    with TestClient(create_app(db_url, publisher=fake_publisher, enable_registry_heartbeat=False)) as client:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "tienda1@enviali.local", "password": "tienda123"},
+        )
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
         creado = client.post(
             "/api/v1/envios",
+            headers=headers,
             json={
                 "tienda_id": "tienda-1",
                 "orden_externa_id": "ORD-100",
@@ -120,7 +128,8 @@ def test_crear_envio_publica_evento_y_transiciona(tmp_path: Path) -> None:
 
         upd = client.patch(
             f"/api/v1/envios/{code}/estado",
-            json={"nuevo_estado": "DESPACHADO_TIENDA", "version_esperada": 1, "actor_rol": "TIENDA"},
+            headers=headers,
+            json={"nuevo_estado": "DESPACHADO_TIENDA", "version_esperada": 1},
         )
         assert upd.status_code == 200
         assert upd.json()["version"] == 2
@@ -130,3 +139,4 @@ def test_crear_envio_publica_evento_y_transiciona(tmp_path: Path) -> None:
         detalle = client.get(f"/api/v1/envios/{code}")
         assert detalle.status_code == 200
         assert len(detalle.json()["historial"]) == 2
+        assert detalle.json()["historial"][1]["actor_rol"] == "TIENDA"

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Enviali - Nodo Central",
-    "description": "API REST del Nodo Central de Enviali: tarifas, envíos, control optimista y Service Registry.",
-    "version": "0.4.0"
+    "description": "API REST del Nodo Central de Enviali: tarifas, envíos, control optimista, Service Registry y seguridad JWT/RBAC con verificación OTP/PIN.",
+    "version": "0.5.0"
   },
   "paths": {
     "/health/live": {
@@ -94,6 +94,140 @@
         }
       }
     },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "Seguridad"
+        ],
+        "summary": "Auth Login",
+        "description": "Autentica credenciales contra bcrypt y emite un JWT Bearer HS256.",
+        "operationId": "auth_login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credenciales inválidas o usuario inactivo"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "Seguridad"
+        ],
+        "summary": "Auth Me",
+        "description": "Devuelve el perfil autenticado asociado al JWT vigente.",
+        "operationId": "auth_me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, inválido o expirado"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/usuarios": {
+      "post": {
+        "tags": [
+          "Seguridad"
+        ],
+        "summary": "Crear Usuario",
+        "description": "Registra una nueva identidad operativa (exclusivo ADMIN).",
+        "operationId": "crear_usuario_api_v1_auth_usuarios_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsuarioCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsuarioResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rol o tienda_id inválidos"
+          },
+          "401": {
+            "description": "Token ausente o inválido"
+          },
+          "403": {
+            "description": "Requiere rol ADMIN"
+          },
+          "409": {
+            "description": "Email ya registrado"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/cotizar": {
       "post": {
         "tags": [
@@ -145,7 +279,7 @@
           "Envíos"
         ],
         "summary": "Listar Envios",
-        "description": "Lista los últimos envíos registrados en PostgreSQL.",
+        "description": "Lista los últimos envíos filtrados según rol e identidad multi-tenant.",
         "operationId": "listar_envios_api_v1_envios_get",
         "responses": {
           "200": {
@@ -161,15 +295,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Token ausente o inválido"
+          },
+          "403": {
+            "description": "Rol sin permiso de listado"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       },
       "post": {
         "tags": [
           "Envíos"
         ],
         "summary": "Crear Envio",
-        "description": "Registra un envío con versión inicial 1, genera OTP y publica evento Pub/Sub.",
+        "description": "Registra un envío autenticado con versión inicial 1, OTP y evento Pub/Sub.",
         "operationId": "crear_envio_api_v1_envios_post",
         "requestBody": {
           "content": {
@@ -192,6 +337,12 @@
               }
             }
           },
+          "401": {
+            "description": "Token ausente o inválido"
+          },
+          "403": {
+            "description": "Rol o tienda_id no autorizado"
+          },
           "404": {
             "description": "Zona tarifaria no encontrada"
           },
@@ -205,7 +356,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/envios/{tracking_code}": {
@@ -214,7 +370,7 @@
           "Envíos"
         ],
         "summary": "Obtener Envio",
-        "description": "Obtiene el estado actual y la bitácora histórica de un envío.",
+        "description": "Obtiene el estado actual y la bitácora histórica pública de un envío.",
         "operationId": "obtener_envio_api_v1_envios__tracking_code__get",
         "parameters": [
           {
@@ -260,8 +416,13 @@
           "Envíos"
         ],
         "summary": "Actualizar Estado",
-        "description": "Actualiza estado usando control optimista por columna version (409 en colisión).",
+        "description": "Actualiza estado aplicando RBAC, doble check, OTP en entrega y control optimista.",
         "operationId": "actualizar_estado_api_v1_envios__tracking_code__estado_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tracking_code",
@@ -296,6 +457,85 @@
           },
           "400": {
             "description": "Estado o transición inválida"
+          },
+          "401": {
+            "description": "Token ausente o inválido"
+          },
+          "403": {
+            "description": "Rol no autorizado o OTP/PIN inválido"
+          },
+          "404": {
+            "description": "Envío no encontrado"
+          },
+          "409": {
+            "description": "Conflicto de concurrencia por versión"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/envios/{tracking_code}/entregar": {
+      "post": {
+        "tags": [
+          "Envíos"
+        ],
+        "summary": "Entregar Envio",
+        "description": "Confirma la entrega final en destino verificando OTP/PIN de 4 dígitos y versión.",
+        "operationId": "entregar_envio_api_v1_envios__tracking_code__entregar_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tracking_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tracking Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntregarEnvioRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvioUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Transición inválida hacia ENTREGADO"
+          },
+          "401": {
+            "description": "Token ausente o inválido"
+          },
+          "403": {
+            "description": "Requiere CHOFER/ADMIN y OTP/PIN válido de 4 dígitos"
           },
           "404": {
             "description": "Envío no encontrado"
@@ -514,6 +754,45 @@
         ],
         "title": "CotizacionResponse",
         "description": "Resultado formal de cotización volumétrica y zonal."
+      },
+      "EntregarEnvioRequest": {
+        "properties": {
+          "version_esperada": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version Esperada"
+          },
+          "otp_pin": {
+            "type": "string",
+            "pattern": "^\\d{4}$",
+            "title": "Otp Pin"
+          },
+          "ultima_ubicacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ultima Ubicacion"
+          },
+          "observacion": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Observacion",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_esperada",
+          "otp_pin"
+        ],
+        "title": "EntregarEnvioRequest",
+        "description": "Confirmación presencial de entrega mediante OTP/PIN de 4 dígitos y control optimista."
       },
       "EnvioCreateRequest": {
         "properties": {
@@ -957,11 +1236,17 @@
             "title": "Version Esperada"
           },
           "actor_rol": {
-            "type": "string",
-            "maxLength": 32,
-            "minLength": 2,
-            "title": "Actor Rol",
-            "default": "OPERADOR"
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Rol"
           },
           "ultima_ubicacion": {
             "anyOf": [
@@ -980,6 +1265,18 @@
             "maxLength": 240,
             "title": "Observacion",
             "default": ""
+          },
+          "otp_pin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Otp Pin"
           }
         },
         "type": "object",
@@ -988,7 +1285,7 @@
           "version_esperada"
         ],
         "title": "EstadoUpdateRequest",
-        "description": "Mutación de estado protegida por control optimista de versión."
+        "description": "Mutación de estado protegida por JWT, RBAC, versión optimista y OTP para entrega."
       },
       "HTTPValidationError": {
         "properties": {
@@ -1141,7 +1438,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "0.4.0"
+            "default": "0.5.0"
           }
         },
         "type": "object",
@@ -1155,6 +1452,29 @@
         ],
         "title": "InfoResponse",
         "description": "Metadata arquitectónica y versión del contrato del Nodo Central."
+      },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 4,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest",
+        "description": "Credenciales para emisión de token JWT Bearer."
       },
       "RegistryInstanceResponse": {
         "properties": {
@@ -1274,6 +1594,133 @@
         "title": "ServiceDiscoveryResponse",
         "description": "Instancias activas descubiertas para un nombre de servicio específico."
       },
+      "TokenResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UsuarioResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in",
+          "user"
+        ],
+        "title": "TokenResponse",
+        "description": "Respuesta de login exitoso con token JWT Bearer."
+      },
+      "UsuarioCreateRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Email"
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Nombre"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 6,
+            "title": "Password"
+          },
+          "rol": {
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 4,
+            "title": "Rol"
+          },
+          "tienda_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tienda Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "nombre",
+          "password",
+          "rol"
+        ],
+        "title": "UsuarioCreateRequest",
+        "description": "Solicitud de alta de usuario por perfil ADMIN."
+      },
+      "UsuarioResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          },
+          "rol": {
+            "type": "string",
+            "title": "Rol"
+          },
+          "tienda_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tienda Id"
+          },
+          "activo": {
+            "type": "boolean",
+            "title": "Activo"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "nombre",
+          "rol",
+          "activo",
+          "created_at"
+        ],
+        "title": "UsuarioResponse",
+        "description": "Representación pública de identidad autenticada (sin hash de clave)."
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -1314,6 +1761,12 @@
         ],
         "title": "ValidationError"
       }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
     }
   },
   "tags": [
@@ -1322,12 +1775,16 @@
       "description": "Sondas de liveness, readiness y estado del nodo."
     },
     {
+      "name": "Seguridad",
+      "description": "Autenticación JWT Bearer, identidades y control de acceso RBAC."
+    },
+    {
       "name": "Tarifas",
       "description": "Cotización volumétrica y zonal síncrona."
     },
     {
       "name": "Envíos",
-      "description": "Alta, consulta y transición optimista de envíos."
+      "description": "Alta, consulta, doble check, OTP/PIN y transición optimista de envíos."
     },
     {
       "name": "Service Registry",
