@@ -1,0 +1,44 @@
+{% if ok %}
+<div class="compare-box partial-fade">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+    <strong style="font-size: 13.5px; color: var(--fg);">Proxy de Caché Redis (Central)</strong>
+    {% if enabled %}
+    <span class="status-text status-text--ok mono">Activa · TTL {{ ttl_seconds }} s</span>
+    {% else %}
+    <span class="status-text status-text--warn mono"><span class="anomaly-dot"></span>Deshabilitada</span>
+    {% endif %}
+  </div>
+
+  <div class="facts-row" style="padding: 10px 0;">
+    <div>
+      <div class="fact-label">Hit ratio</div>
+      <div class="fact-val mono">{{ hit_ratio_pct }}%</div>
+    </div>
+    <div>
+      <div class="fact-label">Hits / Misses</div>
+      <div class="fact-val mono">{{ hits }} / {{ misses }}</div>
+    </div>
+    <div>
+      <div class="fact-label">Invalidaciones</div>
+      <div class="fact-val mono">{{ invalidations }}</div>
+    </div>
+  </div>
+
+  <div class="progress-hairline">
+    <div class="progress-hairline-fill {% if hit_ratio_pct > 0 %}is-done{% endif %}" style="width: {{ hit_ratio_pct }}%;"></div>
+  </div>
+
+  <ul class="kv-list" style="padding-top: 4px;">
+    <li><span class="kv-k">Instancia que respondió</span><span class="kv-v mono">{{ instance_id }}</span></li>
+    <li><span class="kv-k">Origen consultado</span><span class="kv-v mono">{{ target_url }}</span></li>
+  </ul>
+</div>
+{% else %}
+<div class="feedback-note feedback-note--warn partial-fade" style="margin-top: 0;">
+  <span class="status-text status-text--warn">
+    <span class="anomaly-dot"></span>
+    <span>Degradado · Caché Redis no disponible (HTTP {{ status_code }}): <code class="mono">{{ detail }}</code></span>
+  </span>
+  <div style="margin-top: 4px; font-size: 12px; color: var(--fg-muted);" class="mono">{{ target_url }}</div>
+</div>
+{% endif %}
