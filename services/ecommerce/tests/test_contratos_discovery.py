@@ -144,7 +144,7 @@ def test_checkout_uses_discovered_central_url(tmp_path: Path) -> None:
 
 
 def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
-    """Valida esquema OpenAPI 0.5.0, coincidencia con contracts/ y rechazo 422."""
+    """Valida esquema OpenAPI 0.6.0, coincidencia con contracts/ y rechazo 422."""
     app = create_app(
         "tienda-1",
         "Tienda 1 - Indumentaria",
@@ -155,7 +155,7 @@ def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
         enable_startup_reconcile=False,
     )
     schema = app.openapi()
-    assert schema["info"]["version"] == "0.5.0"
+    assert schema["info"]["version"] == "0.6.0"
     for path in (
         "/health/live",
         "/health/ready",
@@ -164,6 +164,7 @@ def test_openapi_contract_and_422_validation(tmp_path: Path) -> None:
         "/replica/tracking/{tracking_code}",
         "/replica/reconciliar",
         "/failover/status",
+        "/resiliencia/circuit-breaker",
     ):
         assert path in schema["paths"]
 

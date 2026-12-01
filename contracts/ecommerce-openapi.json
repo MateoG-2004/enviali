@@ -3,7 +3,7 @@
   "info": {
     "title": "Enviali - Nodo E-commerce",
     "description": "API REST parametrizada para nodo e-commerce (Tienda 1 - Indumentaria) con autenticación JWT, verificación TLS CA, reconciliación y failover SQLite.",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/health/live": {
@@ -294,13 +294,35 @@
         }
       }
     },
+    "/resiliencia/circuit-breaker": {
+      "get": {
+        "tags": [
+          "Resiliencia"
+        ],
+        "summary": "Estado Circuit Breaker",
+        "description": "Expone el estado en tiempo real del Circuit Breaker (pybreaker) hacia Central.",
+        "operationId": "estado_circuit_breaker_resiliencia_circuit_breaker_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CircuitBreakerStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/failover/status": {
       "get": {
         "tags": [
           "Tracking"
         ],
         "summary": "Estado Failover",
-        "description": "Informa la disponibilidad de Central y el modo de contingencia SQLite local.",
+        "description": "Informa la disponibilidad de Central, Circuit Breaker y contingencia SQLite local.",
         "operationId": "estado_failover_failover_status_get",
         "responses": {
           "200": {
@@ -439,6 +461,50 @@
         "title": "CheckoutResponse",
         "description": "Confirmación de orden local, tracking asignado y origen de discovery."
       },
+      "CircuitBreakerStatusResponse": {
+        "properties": {
+          "store_id": {
+            "type": "string",
+            "title": "Store Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "fail_counter": {
+            "type": "integer",
+            "title": "Fail Counter"
+          },
+          "fail_max": {
+            "type": "integer",
+            "title": "Fail Max"
+          },
+          "reset_timeout_seconds": {
+            "type": "integer",
+            "title": "Reset Timeout Seconds"
+          },
+          "retry_max_attempts": {
+            "type": "integer",
+            "title": "Retry Max Attempts"
+          },
+          "opened_count": {
+            "type": "integer",
+            "title": "Opened Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "store_id",
+          "state",
+          "fail_counter",
+          "fail_max",
+          "reset_timeout_seconds",
+          "retry_max_attempts",
+          "opened_count"
+        ],
+        "title": "CircuitBreakerStatusResponse",
+        "description": "Estado actual del Circuit Breaker y parámetros de reintentos hacia Central."
+      },
       "FailoverStatusResponse": {
         "properties": {
           "store_id": {
@@ -483,6 +549,16 @@
           "detail": {
             "type": "string",
             "title": "Detail"
+          },
+          "circuit_breaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CircuitBreakerStatusResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -640,7 +716,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "0.5.0"
+            "default": "0.6.0"
           }
         },
         "type": "object",
@@ -946,6 +1022,10 @@
     {
       "name": "Tracking",
       "description": "Réplica local SQLite, reconciliación post-fallo y estado de failover."
+    },
+    {
+      "name": "Resiliencia",
+      "description": "Circuit Breaker (pybreaker), reintentos y contingencia SQLite."
     }
   ]
 }
