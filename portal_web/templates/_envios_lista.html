@@ -1,0 +1,33 @@
+{% if ok %}
+  {% if envios %}
+    {% for item in envios %}
+    <button
+      type="button"
+      class="shipment-row {% if item.tracking_code == selected %}is-selected{% endif %}"
+      data-master-row
+      hx-get="/partials/envio-detalle?tracking_code={{ item.tracking_code }}&store_id={{ item.tienda_id }}"
+      hx-target="#detail-pane-slot"
+      hx-swap="innerHTML"
+    >
+      <div class="shipment-row-top">
+        <span class="shipment-row-code">{{ item.tracking_code }}</span>
+        <span class="shipment-row-state">{{ item.estado_label }}</span>
+      </div>
+      <div class="shipment-row-route">{{ item.store_label }} · {{ item.ultima_ubicacion }}</div>
+      <div class="progress-hairline">
+        <div class="progress-hairline-fill {% if item.estado == 'ENTREGADO' %}is-done{% endif %}" style="width: {{ item.progress }}%;"></div>
+      </div>
+      <div class="shipment-row-meta">
+        <span>{{ item.peso_facturable_kg }} kg</span>
+        <span>v{{ item.version }}</span>
+      </div>
+    </button>
+    {% endfor %}
+  {% else %}
+  <div style="padding: 28px 0; text-align: center; font-size: 13.5px; color: var(--fg-muted);">
+    Sin envíos para el criterio actual.
+  </div>
+  {% endif %}
+{% else %}
+<div class="feedback-note partial-fade">{{ detail }}</div>
+{% endif %}

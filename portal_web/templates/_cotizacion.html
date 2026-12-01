@@ -1,0 +1,15 @@
+{% if ok %}
+<div class="surface-card stack-sm partial-fade">
+  <h2 class="section-title">Cotización volumétrica</h2>
+  <ul class="kv-list">
+    <li><span class="kv-k">Zona</span><span class="kv-v">{{ data.nombre_zona }} (×{{ data.multiplicador }})</span></li>
+    <li><span class="kv-k">Peso real / volumétrico</span><span class="kv-v mono">{{ data.peso_real_kg }} / {{ data.peso_volumetrico_kg }} kg</span></li>
+    <li><span class="kv-k">Peso facturable</span><span class="kv-v mono">{{ data.peso_facturable_kg }} kg</span></li>
+    <li><span class="kv-k">Costo de envío</span><span class="kv-v mono">${{ data.costo_total }}</span></li>
+  </ul>
+</div>
+{% else %}
+<div class="feedback-note feedback-note--err partial-fade">
+  No se pudo cotizar (HTTP {{ status_code }}): {{ detail }}
+</div>
+{% endif %}

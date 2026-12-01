@@ -1,0 +1,13 @@
+{% if ok %}
+  {% if logged_out %}
+  <div class="feedback-note feedback-note--ok partial-fade">Sesión cerrada.</div>
+  {% else %}
+  <div class="feedback-note feedback-note--ok partial-fade">
+    Sesión iniciada: <code class="mono">{{ user.email }}</code> ({{ user.rol }})
+  </div>
+  {% endif %}
+{% else %}
+<div class="feedback-note feedback-note--err partial-fade">
+  <strong>Error de autenticación (HTTP {{ status_code }}):</strong> {{ detail }}
+</div>
+{% endif %}

@@ -1,0 +1,23 @@
+<div class="compare-cols partial-fade" style="padding-top: 0;">
+  {% for item in items %}
+  <div class="compare-box">
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+      <strong style="font-size: 13.5px; color: var(--fg);">{{ item.store_label }}</strong>
+      {% if item.mode == "normal" %}
+      <span class="status-text status-text--ok">normal</span>
+      {% elif item.mode == "failover_sqlite" %}
+      <span class="status-text status-text--warn"><span class="anomaly-dot"></span>failover_sqlite</span>
+      {% else %}
+      <span class="status-text status-text--err"><span class="anomaly-dot"></span>{{ item.mode }}</span>
+      {% endif %}
+    </div>
+    <ul class="kv-list">
+      <li><span class="kv-k">Central disponible</span><span class="kv-v">{{ "Sí (HTTP 200)" if item.central_available else "No" }}</span></li>
+      <li><span class="kv-k">Discovery</span><span class="kv-v mono">{{ item.discovery_source }}</span></li>
+      <li><span class="kv-k">Réplicas SQLite</span><span class="kv-v mono">{{ item.replicas_disponibles }}</span></li>
+      <li><span class="kv-k">Última sync</span><span class="kv-v mono">{{ item.last_sync_at[:19] ~ " UTC" if item.last_sync_at else "-" }}</span></li>
+    </ul>
+    <div style="font-size: 12.5px; color: var(--fg-muted);">{{ item.detail }}</div>
+  </div>
+  {% endfor %}
+</div>

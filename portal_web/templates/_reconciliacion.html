@@ -1,0 +1,16 @@
+<div class="stack-xs partial-fade" style="margin-top: 12px;">
+  {% for r in resultados %}
+    {% if r.ok %}
+    <div class="feedback-note feedback-note--ok" style="margin-top: 0;">
+      <strong>{{ r.store_label }} reconciliada:</strong>
+      <span class="mono">{{ r.data.replicas_actualizadas }}</span> actualizadas,
+      <span class="mono">{{ r.data.replicas_omitidas }}</span> omitidas
+      (total Central: <span class="mono">{{ r.data.central_total }}</span>).
+    </div>
+    {% else %}
+    <div class="feedback-note feedback-note--err" style="margin-top: 0;">
+      <strong>{{ r.store_label }} (HTTP {{ r.status_code }}):</strong> {{ r.detail }}
+    </div>
+    {% endif %}
+  {% endfor %}
+</div>

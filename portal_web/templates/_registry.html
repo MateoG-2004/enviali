@@ -1,15 +1,18 @@
-<article>
-  <header>
-    {% if ok %}
-    <strong>Service Registry Redis (<code>{{ data.total }}</code> instancias activas)</strong>
-    {% else %}
-    <strong>Service Registry no disponible (<code>HTTP {{ status_code }}</code>)</strong>
-    {% endif %}
-    <small> · Origen consultado: <code>{{ target_url }}</code></small>
-  </header>
+<div class="partial-fade">
+  <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;">
+    <div>
+      {% if ok %}
+      <h2 class="section-title">Service Registry (Redis TTL) · {{ data.total }} instancias activas</h2>
+      {% else %}
+      <h2 class="section-title">Service Registry no disponible (HTTP {{ status_code }})</h2>
+      {% endif %}
+      <p class="section-desc">Origen consultado: <code class="mono">{{ target_url }}</code></p>
+    </div>
+    <span style="font-size: 12.5px; color: var(--fg-faint);">M6: Circuit Breaker · Caché Redis · --scale central=3</span>
+  </div>
 
   {% if ok and data.services %}
-  <table>
+  <table class="hairline-table">
     <thead>
       <tr>
         <th>Servicio</th>
@@ -23,21 +26,29 @@
     </thead>
     <tbody>
       {% for item in data.services %}
+      {% set ttl_pct = ((item.ttl_seconds | int) * 100 // 15) if (item.ttl_seconds | int) <= 15 else 100 %}
       <tr>
-        <td><strong>{{ item.service }}</strong></td>
-        <td><code>{{ item.instance_id }}</code></td>
-        <td><code>{{ item.url }}</code></td>
-        <td><code>{{ item.gateway_path }}</code></td>
-        <td><mark>{{ item.status }}</mark></td>
-        <td>{{ item.ttl_seconds }} s</td>
-        <td>{{ item.version }}</td>
+        <td data-label="Servicio"><strong>{{ item.service }}</strong></td>
+        <td data-label="Instance ID" class="mono">{{ item.instance_id }}</td>
+        <td data-label="URL interna" class="mono">{{ item.url }}</td>
+        <td data-label="Ruta Gateway" class="mono">{{ item.gateway_path }}</td>
+        <td data-label="Estado"><span class="status-text status-text--ok">{{ item.status }}</span></td>
+        <td data-label="TTL restante">
+          <div class="ttl-inline">
+            <div class="ttl-track"><div class="ttl-fill" style="width: {{ ttl_pct }}%;"></div></div>
+            <span class="mono" style="font-size: 12.5px;">{{ item.ttl_seconds }} s</span>
+          </div>
+        </td>
+        <td data-label="Versión" class="mono">{{ item.version }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   {% elif ok %}
-  <p>Sin instancias registradas actualmente en Redis (esperando próximo heartbeat).</p>
+  <p class="section-desc">Sin instancias registradas actualmente en Redis (esperando próximo heartbeat).</p>
   {% else %}
-  <p><ins>Degradado</ins> · No se pudo consultar el Service Registry: <code>{{ detail }}</code></p>
+  <div class="feedback-note feedback-note--warn">
+    <span class="status-text status-text--warn"><span class="anomaly-dot"></span><span>Degradado · No se pudo consultar el Service Registry: <code>{{ detail }}</code></span></span>
+  </div>
   {% endif %}
-</article>
+</div>

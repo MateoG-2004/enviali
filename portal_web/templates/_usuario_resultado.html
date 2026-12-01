@@ -1,0 +1,9 @@
+{% if ok %}
+<div class="feedback-note feedback-note--ok partial-fade">
+  <strong>201 Created:</strong> Usuario <code class="mono">{{ data.email }}</code> ({{ data.rol }}{% if data.tienda_id %} · {{ data.tienda_id }}{% endif %}) registrado.
+</div>
+{% else %}
+<div class="feedback-note feedback-note--err partial-fade">
+  <strong>No se pudo crear el usuario (HTTP {{ status_code }}):</strong> {{ detail }}
+</div>
+{% endif %}

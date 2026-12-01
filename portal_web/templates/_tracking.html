@@ -1,35 +1,69 @@
-<article>
-  <header><strong>Comparativa de Tracking para <code>{{ tracking_code }}</code></strong></header>
-  <div class="grid">
-    <section>
-      <h4>Nodo Central (PostgreSQL)</h4>
-      {% if central_res.ok %}
-      <p><mark>UP (200 OK)</mark></p>
-      <ul>
-        <li><strong>Estado:</strong> <code>{{ central_res.data.estado }}</code></li>
-        <li><strong>Versión:</strong> <code>{{ central_res.data.version }}</code></li>
-        <li><strong>Ubicación:</strong> {{ central_res.data.ultima_ubicacion }}</li>
-      </ul>
-      {% else %}
-      <p><ins>DOWN / No disponible ({{ central_res.status_code }})</ins></p>
-      <p><small>{{ central_res.detail }}</small></p>
-      {% endif %}
-    </section>
+<article class="surface-card stack-sm partial-fade" style="margin-top: 6px;">
+  <div class="detail-header">
+    <div>
+      <div class="detail-code">{{ tracking_code }}</div>
+      <div class="detail-sub">{{ store_label }} · Trazabilidad Central y Réplica Local</div>
+    </div>
+    {% if central_res.ok %}
+    <span class="status-text status-text--ok">{{ central_res.data.estado }} · v{{ central_res.data.version }}</span>
+    {% elif replica_res.ok %}
+    <span class="status-text status-text--warn"><span class="anomaly-dot"></span>{{ replica_res.data.estado_actual }} · v{{ replica_res.data.version_central }} (SQLite)</span>
+    {% else %}
+    <span class="status-text status-text--err"><span class="anomaly-dot"></span>Sin datos</span>
+    {% endif %}
+  </div>
 
-    <section>
-      <h4>Réplica Local {{ store_label }} (SQLite)</h4>
-      {% if replica_res.ok %}
-      <p><mark>UP (200 OK · {{ replica_res.data.source }})</mark></p>
-      <ul>
-        <li><strong>Estado replicado:</strong> <code>{{ replica_res.data.estado_actual }}</code></li>
-        <li><strong>Versión sincronizada:</strong> <code>{{ replica_res.data.version_central }}</code></li>
-        <li><strong>Ubicación:</strong> {{ replica_res.data.ultima_ubicacion }}</li>
-        <li><strong>Último Event ID:</strong> <code>{{ replica_res.data.ultimo_event_id or "inicial-checkout" }}</code></li>
+  {% if timeline %}
+  <div class="timeline-grid">
+    {% for step in timeline %}
+    <div class="tl-step {% if step.is_done %}is-done{% endif %} {% if step.is_current %}is-current{% endif %}">
+      <span class="tl-title">{{ step.label }}</span>
+      <span class="tl-meta">{{ step.meta }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="compare-cols">
+    <div class="compare-box">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <strong style="font-size: 13.5px; color: var(--fg);">Nodo Central (PostgreSQL)</strong>
+        {% if central_res.ok %}
+        <span class="status-text status-text--ok">UP · 200 OK</span>
+        {% else %}
+        <span class="status-text status-text--err"><span class="anomaly-dot"></span>DOWN / No disponible ({{ central_res.status_code }})</span>
+        {% endif %}
+      </div>
+      {% if central_res.ok %}
+      <ul class="kv-list">
+        <li><span class="kv-k">Estado</span><span class="kv-v mono">{{ central_res.data.estado }}</span></li>
+        <li><span class="kv-k">Versión</span><span class="kv-v mono">v{{ central_res.data.version }}</span></li>
+        <li><span class="kv-k">Ubicación</span><span class="kv-v">{{ central_res.data.ultima_ubicacion }}</span></li>
       </ul>
       {% else %}
-      <p><ins>No disponible ({{ replica_res.status_code }})</ins></p>
-      <p><small>{{ replica_res.detail }}</small></p>
+      <p style="font-size: 13px; color: var(--fg-muted);">{{ central_res.detail }}</p>
       {% endif %}
-    </section>
+    </div>
+
+    <div class="compare-box">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <strong style="font-size: 13.5px; color: var(--fg);">Réplica Local {{ store_label }} (SQLite)</strong>
+        {% if replica_res.ok %}
+        <span class="status-text status-text--ok">UP · 200 OK ({{ replica_res.data.source }})</span>
+        {% else %}
+        <span class="status-text status-text--err"><span class="anomaly-dot"></span>No disponible ({{ replica_res.status_code }})</span>
+        {% endif %}
+      </div>
+      {% if replica_res.ok %}
+      <ul class="kv-list">
+        <li><span class="kv-k">Estado replicado</span><span class="kv-v mono">{{ replica_res.data.estado_actual }}</span></li>
+        <li><span class="kv-k">Versión sincronizada</span><span class="kv-v mono">v{{ replica_res.data.version_central }}</span></li>
+        <li><span class="kv-k">Ubicación</span><span class="kv-v">{{ replica_res.data.ultima_ubicacion }}</span></li>
+        <li><span class="kv-k">Último Event ID</span><span class="kv-v mono">{{ replica_res.data.ultimo_event_id or "inicial-checkout" }}</span></li>
+      </ul>
+      {% else %}
+      <p style="font-size: 13px; color: var(--fg-muted);">{{ replica_res.detail }}</p>
+      {% endif %}
+    </div>
   </div>
 </article>

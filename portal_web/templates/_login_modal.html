@@ -1,0 +1,52 @@
+<div class="modal-backdrop" id="login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title">
+  <div class="modal-card">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;">
+      <div>
+        <h2 class="section-title" id="login-title">Sesión por rol (JWT)</h2>
+        <p class="section-desc">Cada perfil accede únicamente a sus vistas y operaciones permitidas.</p>
+      </div>
+      <button type="button" class="util-btn" data-close-login aria-label="Cerrar" style="margin: -8px -10px 0 0;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6L6 18M6 6L18 18"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="role-options" aria-label="Accesos rápidos de demo">
+      {% for acct in demo_accounts %}
+      <button
+        type="button"
+        class="role-option"
+        data-demo-email="{{ acct.email }}"
+        data-demo-password="{{ acct.password }}"
+      >
+        <span class="role-option-name">{{ acct.label }}</span>
+        <span class="role-option-scope">{{ acct.scope }}</span>
+      </button>
+      {% endfor %}
+    </div>
+
+    <div class="or-rule">o credenciales</div>
+
+    <form id="login-form" class="stack-sm" hx-post="/acciones/login" hx-target="#login-feedback" hx-swap="innerHTML">
+      <div>
+        <label class="field-label" for="login-email">Email</label>
+        <input class="input" id="login-email" name="email" type="email" placeholder="usuario@enviali.local" required>
+      </div>
+      <div>
+        <label class="field-label" for="login-password">Contraseña</label>
+        <input class="input" id="login-password" name="password" type="password" placeholder="Contraseña" required>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: space-between; padding-top: 4px;">
+        {% if current_user %}
+        <button type="button" class="quiet-link" hx-post="/acciones/logout" hx-target="#login-feedback" hx-swap="innerHTML">Cerrar sesión</button>
+        {% else %}
+        <span style="font-size: 12.5px; color: var(--fg-faint);">Cookie HttpOnly</span>
+        {% endif %}
+        <button type="submit" class="btn btn-primary">Ingresar</button>
+      </div>
+    </form>
+
+    <div id="login-feedback"></div>
+  </div>
+</div>

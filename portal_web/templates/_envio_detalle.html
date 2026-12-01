@@ -1,0 +1,164 @@
+<div class="partial-fade">
+  <div style="margin-bottom: 10px;" class="mobile-only-back">
+    <button type="button" class="back-link" data-mobile-back>
+      <span class="arrow-left">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19L5 12L12 5"/></svg>
+      </span>
+      <span>Volver a envíos</span>
+    </button>
+  </div>
+
+  <article class="surface-card stack-sm">
+    <div class="detail-header">
+      <div>
+        <div class="detail-code">{{ tracking_code }}</div>
+        <div class="detail-sub">
+          {{ store_label }}{% if envio %} · {{ envio.ultima_ubicacion }}{% endif %}
+        </div>
+      </div>
+      <button type="button" class="quiet-link" data-copy-text="{{ tracking_code }}" style="min-height: 36px; font-size: 13px;">
+        Copiar código
+      </button>
+    </div>
+
+    {% if envio %}
+    <div class="facts-row">
+      <div>
+        <div class="fact-label">Peso facturable</div>
+        <div class="fact-val">{{ envio.peso_facturable_kg }} kg</div>
+      </div>
+      <div>
+        <div class="fact-label">Costo de envío</div>
+        <div class="fact-val">${{ envio.costo_total }}</div>
+      </div>
+      <div>
+        <div class="fact-label">Zona tarifaria</div>
+        <div class="fact-val">Zona {{ envio.zona_codigo }}</div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if timeline %}
+    <div class="timeline-grid">
+      {% for step in timeline %}
+      <div class="tl-step {% if step.is_done %}is-done{% endif %} {% if step.is_current %}is-current{% endif %}">
+        <span class="tl-title">{{ step.label }}</span>
+        <span class="tl-meta">{{ step.meta }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="compare-cols">
+      <div class="compare-box">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <strong style="font-size: 13.5px; color: var(--fg);">Nodo Central (PostgreSQL)</strong>
+          {% if central_res.ok %}
+          <span class="status-text status-text--ok">UP · 200 OK</span>
+          {% else %}
+          <span class="status-text status-text--err"><span class="anomaly-dot"></span>DOWN ({{ central_res.status_code }})</span>
+          {% endif %}
+        </div>
+        {% if central_res.ok %}
+        <ul class="kv-list">
+          <li><span class="kv-k">Estado</span><span class="kv-v mono">{{ central_res.data.estado }}</span></li>
+          <li><span class="kv-k">Versión</span><span class="kv-v mono">v{{ central_res.data.version }}</span></li>
+          <li><span class="kv-k">Ubicación</span><span class="kv-v">{{ central_res.data.ultima_ubicacion }}</span></li>
+        </ul>
+        {% else %}
+        <p style="font-size: 13px; color: var(--fg-muted);">{{ central_res.detail }}</p>
+        {% endif %}
+      </div>
+
+      <div class="compare-box">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <strong style="font-size: 13.5px; color: var(--fg);">Réplica {{ store_id }} (SQLite)</strong>
+          {% if replica_res.ok %}
+          <span class="status-text status-text--ok">{{ replica_res.data.source }}</span>
+          {% else %}
+          <span class="status-text status-text--err"><span class="anomaly-dot"></span>No disponible ({{ replica_res.status_code }})</span>
+          {% endif %}
+        </div>
+        {% if replica_res.ok %}
+        <ul class="kv-list">
+          <li><span class="kv-k">Estado replicado</span><span class="kv-v mono">{{ replica_res.data.estado_actual }}</span></li>
+          <li><span class="kv-k">Versión</span><span class="kv-v mono">v{{ replica_res.data.version_central }}</span></li>
+          <li><span class="kv-k">Evento</span><span class="kv-v mono">{{ replica_res.data.ultimo_event_id or "inicial-checkout" }}</span></li>
+        </ul>
+        {% else %}
+        <p style="font-size: 13px; color: var(--fg-muted);">{{ replica_res.detail }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if envio %}
+      {% if role == "TIENDA" and envio.estado == "CREADO" %}
+      <form
+        hx-post="/acciones/avanzar-estado"
+        hx-target="#detail-action-result"
+        hx-swap="innerHTML"
+        style="padding-top: 18px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;"
+      >
+        <input type="hidden" name="tracking_code" value="{{ envio.tracking_code }}">
+        <input type="hidden" name="nuevo_estado" value="DESPACHADO_TIENDA">
+        <input type="hidden" name="version_esperada" value="{{ envio.version }}">
+        <input type="hidden" name="actor_rol" value="TIENDA">
+        <input type="hidden" name="ultima_ubicacion" value="Despachado en {{ store_label }}">
+        <span style="font-size: 13.5px; color: var(--fg-muted);">Listo para retirar en depósito origen.</span>
+        <button type="submit" class="btn btn-primary">Marcar como despachado</button>
+      </form>
+      {% elif role == "ADMIN" and envio.estado == "CREADO" %}
+      <form
+        hx-post="/acciones/avanzar-estado"
+        hx-target="#detail-action-result"
+        hx-swap="innerHTML"
+        style="padding-top: 18px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end;"
+      >
+        <input type="hidden" name="tracking_code" value="{{ envio.tracking_code }}">
+        <input type="hidden" name="nuevo_estado" value="DESPACHADO_TIENDA">
+        <input type="hidden" name="version_esperada" value="{{ envio.version }}">
+        <input type="hidden" name="actor_rol" value="ADMIN">
+        <input type="hidden" name="ultima_ubicacion" value="Despachado en {{ store_label }}">
+        <button type="submit" class="btn btn-primary">Despachar desde tienda</button>
+      </form>
+      {% elif role == "ADMIN" and envio.estado == "DESPACHADO_TIENDA" %}
+      <form
+        hx-post="/acciones/avanzar-estado"
+        hx-target="#detail-action-result"
+        hx-swap="innerHTML"
+        style="padding-top: 18px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end;"
+      >
+        <input type="hidden" name="tracking_code" value="{{ envio.tracking_code }}">
+        <input type="hidden" name="nuevo_estado" value="EN_TRANSITO">
+        <input type="hidden" name="version_esperada" value="{{ envio.version }}">
+        <input type="hidden" name="actor_rol" value="ADMIN">
+        <input type="hidden" name="ultima_ubicacion" value="Depósito Central Enviali">
+        <button type="submit" class="btn btn-primary">Confirmar ingreso en depósito</button>
+      </form>
+      {% elif role == "ADMIN" and envio.estado == "EN_TRANSITO" %}
+      <form
+        hx-post="/acciones/entregar"
+        hx-target="#detail-action-result"
+        hx-swap="innerHTML"
+        style="padding-top: 18px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;"
+      >
+        <input type="hidden" name="tracking_code" value="{{ envio.tracking_code }}">
+        <input type="hidden" name="version_esperada" value="{{ envio.version }}">
+        <span style="font-size: 13.5px; color: var(--fg-muted);">Confirmar entrega con OTP de 4 dígitos</span>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div class="otp-row" data-otp-group>
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 1" autocomplete="one-time-code">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 2">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 3">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 4">
+            <input type="hidden" name="otp_pin" value="">
+          </div>
+          <button type="submit" class="btn btn-primary">Confirmar entrega</button>
+        </div>
+      </form>
+      {% endif %}
+    {% endif %}
+
+    <div id="detail-action-result"></div>
+  </article>
+</div>
