@@ -3,7 +3,7 @@
   "info": {
     "title": "Enviali - Nodo Central",
     "description": "API REST del Nodo Central de Enviali: tarifas, envíos, control optimista, Service Registry y seguridad JWT/RBAC con verificación OTP/PIN.",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "paths": {
     "/health/live": {
@@ -234,7 +234,7 @@
           "Tarifas"
         ],
         "summary": "Cotizar Envio",
-        "description": "Calcula tarifa síncrona comparando peso real vs. volumétrico y zona.",
+        "description": "Calcula tarifa síncrona comparando peso real vs. volumétrico con caché Redis.",
         "operationId": "cotizar_envio_api_v1_cotizar_post",
         "requestBody": {
           "content": {
@@ -370,7 +370,7 @@
           "Envíos"
         ],
         "summary": "Obtener Envio",
-        "description": "Obtiene el estado actual y la bitácora histórica pública de un envío.",
+        "description": "Obtiene el estado actual y la bitácora histórica pública con caché Redis.",
         "operationId": "obtener_envio_api_v1_envios__tracking_code__get",
         "parameters": [
           {
@@ -629,10 +629,76 @@
           }
         }
       }
+    },
+    "/api/v1/resiliencia/cache": {
+      "get": {
+        "tags": [
+          "Resiliencia"
+        ],
+        "summary": "Estado Cache",
+        "description": "Expone métricas compartidas del Proxy de Caché Redis y la réplica que respondió.",
+        "operationId": "estado_cache_api_v1_resiliencia_cache_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CacheStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "CacheStatusResponse": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds"
+          },
+          "hits": {
+            "type": "integer",
+            "title": "Hits"
+          },
+          "misses": {
+            "type": "integer",
+            "title": "Misses"
+          },
+          "hit_ratio": {
+            "type": "number",
+            "title": "Hit Ratio"
+          },
+          "invalidations": {
+            "type": "integer",
+            "title": "Invalidations"
+          },
+          "instance_id": {
+            "type": "string",
+            "title": "Instance Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "ttl_seconds",
+          "hits",
+          "misses",
+          "hit_ratio",
+          "invalidations",
+          "instance_id"
+        ],
+        "title": "CacheStatusResponse",
+        "description": "Métricas compartidas del Proxy de Caché en Redis y réplica que respondió."
+      },
       "CotizacionRequest": {
         "properties": {
           "largo_cm": {
@@ -1438,7 +1504,7 @@
           "version": {
             "type": "string",
             "title": "Version",
-            "default": "0.5.0"
+            "default": "0.6.0"
           }
         },
         "type": "object",
@@ -1789,6 +1855,10 @@
     {
       "name": "Service Registry",
       "description": "Descubrimiento dinámico de instancias en Redis."
+    },
+    {
+      "name": "Resiliencia",
+      "description": "Métricas del Proxy de Caché en Redis y escalado horizontal."
     }
   ]
 }

@@ -125,10 +125,10 @@ def test_registry_list_discovery_and_503_on_redis_failure(tmp_path: Path) -> Non
 
 
 def test_openapi_contract_and_strict_422_validation(tmp_path: Path) -> None:
-    """Valida esquema OpenAPI 0.5.0, coincidencia con contracts/, HTTPBearer y rechazo 422 estricto."""
+    """Valida esquema OpenAPI 0.6.0, coincidencia con contracts/, HTTPBearer y rechazo 422 estricto."""
     app = create_app(f"sqlite:///{tmp_path / 'openapi.db'}", enable_registry_heartbeat=False)
     schema = app.openapi()
-    assert schema["info"]["version"] == "0.5.0"
+    assert schema["info"]["version"] == "0.6.0"
     for path in (
         "/health/live",
         "/health/ready",
@@ -139,6 +139,7 @@ def test_openapi_contract_and_strict_422_validation(tmp_path: Path) -> None:
         "/api/v1/envios",
         "/api/v1/envios/{tracking_code}/entregar",
         "/api/v1/registry",
+        "/api/v1/resiliencia/cache",
     ):
         assert path in schema["paths"]
 
