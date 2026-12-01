@@ -1,4 +1,4 @@
-"""Servicio FastAPI del Nodo Central de Enviali (Módulos 2, 3, 4 y 5 Seguridad)."""
+"""Servicio FastAPI del Nodo Central de Enviali (Módulos 2–6: Patrones y Escalabilidad)."""
 
 import asyncio
 from collections.abc import Callable
@@ -40,7 +40,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 logger = logging.getLogger("enviali.central")
 
-SERVICE_VERSION = "0.5.0"
+SERVICE_VERSION = "0.6.0"
+BOOTSTRAP_ADVISORY_LOCK_ID = 918273645
 JWT_ALGORITHM = "HS256"
 DEFAULT_JWT_SECRET = "enviali-dev-jwt-secret-key-min-32-bytes"
 ROLES_VALIDOS: frozenset[str] = frozenset({"ADMIN", "TIENDA", "CHOFER"})
@@ -59,6 +60,7 @@ OPENAPI_TAGS = [
     {"name": "Tarifas", "description": "Cotización volumétrica y zonal síncrona."},
     {"name": "Envíos", "description": "Alta, consulta, doble check, OTP/PIN y transición optimista de envíos."},
     {"name": "Service Registry", "description": "Descubrimiento dinámico de instancias en Redis."},
+    {"name": "Resiliencia", "description": "Métricas del Proxy de Caché en Redis y escalado horizontal."},
 ]
 
 
@@ -348,6 +350,122 @@ class ServiceDiscoveryResponse(BaseModel):
     instances: list[RegistryInstanceResponse]
 
 
+class CacheStatusResponse(BaseModel):
+    """Métricas compartidas del Proxy de Caché en Redis y réplica que respondió."""
+
+    enabled: bool
+    ttl_seconds: int
+    hits: int
+    misses: int
+    hit_ratio: float
+    invalidations: int
+    instance_id: str
+
+
+class _RedisCacheProxy:
+    """Proxy de caché en Redis con TTL acotado, invalidación y contadores de cluster."""
+
+    _HITS_KEY = "enviali:cache:metrics:hits"
+    _MISSES_KEY = "enviali:cache:metrics:misses"
+    _INVALIDATIONS_KEY = "enviali:cache:metrics:invalidations"
+
+    def __init__(self, redis_url: str | None, ttl_seconds: int, client: object | None = None) -> None:
+        self.ttl_seconds = max(ttl_seconds, 1)
+        self._owned_client = False
+        if client is not None:
+            self._client = client
+        elif redis_url:
+            self._client = redis.Redis.from_url(
+                redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
+            self._owned_client = True
+        else:
+            self._client = None
+
+    @property
+    def enabled(self) -> bool:
+        return self._client is not None
+
+    def get_json(self, key: str) -> dict[str, object] | None:
+        if self._client is None:
+            return None
+        try:
+            raw = self._client.get(key)
+            if isinstance(raw, str):
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    self._client.incr(self._HITS_KEY)
+                    return parsed
+            self._client.incr(self._MISSES_KEY)
+        except (RedisError, OSError, ValueError) as exc:
+            logger.warning("Lectura de caché Redis omitida (%s): %s", key, exc)
+        return None
+
+    def set_json(self, key: str, payload: dict[str, object]) -> None:
+        if self._client is None:
+            return
+        try:
+            self._client.setex(key, self.ttl_seconds, json.dumps(payload))
+        except (RedisError, OSError, TypeError, ValueError) as exc:
+            logger.warning("Escritura de caché Redis omitida (%s): %s", key, exc)
+
+    def invalidate(self, key: str) -> None:
+        if self._client is None:
+            return
+        try:
+            self._client.delete(key)
+            self._client.incr(self._INVALIDATIONS_KEY)
+        except (RedisError, OSError) as exc:
+            logger.warning("Invalidación de caché Redis omitida (%s): %s", key, exc)
+
+    def stats(self, instance_id: str) -> dict[str, object]:
+        if self._client is None:
+            return {
+                "enabled": False,
+                "ttl_seconds": self.ttl_seconds,
+                "hits": 0,
+                "misses": 0,
+                "hit_ratio": 0.0,
+                "invalidations": 0,
+                "instance_id": instance_id,
+            }
+        try:
+            values = self._client.mget(self._HITS_KEY, self._MISSES_KEY, self._INVALIDATIONS_KEY)
+            hits = int(values[0] or 0)
+            misses = int(values[1] or 0)
+            invalidations = int(values[2] or 0)
+            total = hits + misses
+            hit_ratio = round(hits / total, 4) if total > 0 else 0.0
+            return {
+                "enabled": True,
+                "ttl_seconds": self.ttl_seconds,
+                "hits": hits,
+                "misses": misses,
+                "hit_ratio": hit_ratio,
+                "invalidations": invalidations,
+                "instance_id": instance_id,
+            }
+        except (RedisError, OSError, ValueError) as exc:
+            logger.warning("Consulta de métricas de caché Redis omitida: %s", exc)
+            return {
+                "enabled": False,
+                "ttl_seconds": self.ttl_seconds,
+                "hits": 0,
+                "misses": 0,
+                "hit_ratio": 0.0,
+                "invalidations": 0,
+                "instance_id": instance_id,
+            }
+
+    def close(self) -> None:
+        if self._owned_client and self._client is not None:
+            with suppress(Exception):
+                self._client.close()
+
+
 def _hash_password(plain: str) -> str:
     return bcrypt.hashpw(plain.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
@@ -479,6 +597,8 @@ def create_app(
     registry_client: object | None = None,
     jwt_secret: str | None = None,
     jwt_expire_minutes: int | None = None,
+    cache_client: object | None = None,
+    cache_ttl_seconds: int | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI del Nodo Central conectada a su BD aislada."""
     url = database_url or os.getenv("DATABASE_URL", "sqlite:///./central_local.db")
@@ -493,6 +613,11 @@ def create_app(
     heartbeat_seconds = max(int(os.getenv("REGISTRY_HEARTBEAT_SECONDS", "5")), 1)
     advertise_url = os.getenv("SERVICE_ADVERTISE_URL", "http://central:8000").strip() or "http://central:8000"
     run_registry = bool(resolved_redis_url) if enable_registry_heartbeat is None else enable_registry_heartbeat
+    resolved_cache_ttl = max(
+        int(cache_ttl_seconds if cache_ttl_seconds is not None else os.getenv("CACHE_TTL_SECONDS", "60")),
+        1,
+    )
+    cache_proxy = _RedisCacheProxy(resolved_redis_url, resolved_cache_ttl, client=cache_client)
 
     raw_jwt_secret = jwt_secret if jwt_secret is not None else os.getenv("JWT_SECRET", DEFAULT_JWT_SECRET)
     resolved_jwt_secret = raw_jwt_secret.strip() or DEFAULT_JWT_SECRET
@@ -618,8 +743,7 @@ def create_app(
                         await client.aclose()
             await asyncio.sleep(heartbeat_seconds)
 
-    @asynccontextmanager
-    async def lifespan(app_instance: FastAPI):
+    def _bootstrap_db() -> None:
         Base.metadata.create_all(bind=engine)
         ahora = datetime.now(timezone.utc)
         with session_factory() as session:
@@ -658,6 +782,19 @@ def create_app(
             if faltantes_tarifas or faltantes_usuarios:
                 session.commit()
 
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI):
+        if engine.dialect.name == "postgresql":
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as lock_conn:
+                lock_conn.execute(text(f"SELECT pg_advisory_lock({BOOTSTRAP_ADVISORY_LOCK_ID})"))
+                try:
+                    _bootstrap_db()
+                finally:
+                    with suppress(Exception):
+                        lock_conn.execute(text(f"SELECT pg_advisory_unlock({BOOTSTRAP_ADVISORY_LOCK_ID})"))
+        else:
+            _bootstrap_db()
+
         instance_id = socket.gethostname()
         reg_key = f"enviali:registry:central:{instance_id}"
         registry_task: asyncio.Task[None] | None = None
@@ -682,6 +819,7 @@ def create_app(
                         await cleanup_client.delete(reg_key)
                     with suppress(Exception):
                         await cleanup_client.aclose()
+            cache_proxy.close()
             engine.dispose()
 
     application = FastAPI(
@@ -842,18 +980,29 @@ def create_app(
         tags=["Tarifas"],
     )
     def cotizar_envio(payload: CotizacionRequest) -> dict[str, str | int | float]:
-        """Calcula tarifa síncrona comparando peso real vs. volumétrico y zona."""
+        """Calcula tarifa síncrona comparando peso real vs. volumétrico con caché Redis."""
+        cache_key = (
+            f"enviali:cache:cotizar:{payload.zona_codigo}:"
+            f"{payload.largo_cm.normalize()}:{payload.ancho_cm.normalize()}:"
+            f"{payload.alto_cm.normalize()}:{payload.peso_real_kg.normalize()}"
+        )
+        cached = cache_proxy.get_json(cache_key)
+        if cached is not None:
+            return cached
+
         with session_factory() as session:
             tarifa = session.scalar(select(TarifaZona).where(TarifaZona.zona_codigo == payload.zona_codigo))
             if tarifa is None:
                 raise HTTPException(status_code=404, detail="Zona tarifaria no encontrada")
-            return _calcular_cotizacion(
+            result = _calcular_cotizacion(
                 tarifa,
                 payload.largo_cm,
                 payload.ancho_cm,
                 payload.alto_cm,
                 payload.peso_real_kg,
             )
+            cache_proxy.set_json(cache_key, result)
+            return result
 
     @application.post(
         "/api/v1/envios",
@@ -972,7 +1121,12 @@ def create_app(
         tags=["Envíos"],
     )
     def obtener_envio(tracking_code: str) -> dict[str, object]:
-        """Obtiene el estado actual y la bitácora histórica pública de un envío."""
+        """Obtiene el estado actual y la bitácora histórica pública con caché Redis."""
+        cache_key = f"enviali:cache:envio:{tracking_code}"
+        cached = cache_proxy.get_json(cache_key)
+        if cached is not None:
+            return cached
+
         with session_factory() as session:
             envio = session.scalar(select(Envio).where(Envio.tracking_code == tracking_code))
             if envio is None:
@@ -994,6 +1148,7 @@ def create_app(
                 }
                 for h in historial
             ]
+            cache_proxy.set_json(cache_key, data)
             return data
 
     def _verificar_rbac_transicion(user: Usuario, actual: Envio, nuevo_estado: str) -> None:
@@ -1109,6 +1264,8 @@ def create_app(
             session.commit()
             actualizado = session.scalar(select(Envio).where(Envio.tracking_code == tracking_code))
             assert actualizado is not None
+
+        cache_proxy.invalidate(f"enviali:cache:envio:{tracking_code}")
 
         evento = {
             "event_id": str(uuid.uuid4()),
@@ -1231,6 +1388,15 @@ def create_app(
         if not instances:
             raise HTTPException(status_code=404, detail=f"Sin instancias activas para {service_name}")
         return {"service": service_name, "total": len(instances), "instances": instances}
+
+    @application.get(
+        "/api/v1/resiliencia/cache",
+        response_model=CacheStatusResponse,
+        tags=["Resiliencia"],
+    )
+    def estado_cache() -> dict[str, object]:
+        """Expone métricas compartidas del Proxy de Caché Redis y la réplica que respondió."""
+        return cache_proxy.stats(socket.gethostname())
 
     return application
 

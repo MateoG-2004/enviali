@@ -33,6 +33,7 @@ services:
       REDIS_CHANNEL: ${REDIS_CHANNEL:-enviali:eventos:envios}
       REGISTRY_TTL_SECONDS: ${REGISTRY_TTL_SECONDS:-15}
       REGISTRY_HEARTBEAT_SECONDS: ${REGISTRY_HEARTBEAT_SECONDS:-5}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-60}
       SERVICE_ADVERTISE_URL: https://gateway
       JWT_SECRET: ${JWT_SECRET:-enviali-dev-jwt-secret-key-min-32-bytes}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-60}
@@ -40,8 +41,8 @@ services:
       TIENDA1_PASSWORD: ${TIENDA1_PASSWORD:-tienda123}
       TIENDA2_PASSWORD: ${TIENDA2_PASSWORD:-tienda234}
       CHOFER_PASSWORD: ${CHOFER_PASSWORD:-chofer123}
-    ports:
-      - "${CENTRAL_PORT:-8000}:8000"
+    expose:
+      - "8000"
     depends_on:
       postgres-central:
         condition: service_healthy
