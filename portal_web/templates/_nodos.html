@@ -1,9 +1,10 @@
-<article>
-  <header>
-    <strong>Nodos operativos: {{ up_count }} / {{ total_count }}</strong>
-    <small> · Última consulta: {{ checked_at }} · Host portal: <code>{{ portal_hostname }}</code></small>
-  </header>
-  <table>
+<div class="partial-fade">
+  <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;">
+    <h2 class="section-title">Nodos operativos: {{ up_count }} / {{ total_count }}</h2>
+    <span class="section-desc">Sondas /health/live y /health/ready · {{ checked_at }} · Host <code class="mono">{{ portal_hostname }}</code></span>
+  </div>
+
+  <table class="hairline-table">
     <thead>
       <tr>
         <th>Nodo</th>
@@ -20,23 +21,23 @@
     <tbody>
       {% for nodo in nodos %}
       <tr>
-        <td><strong>{{ nodo.label }}</strong></td>
-        <td>{{ nodo.role }}</td>
-        <td>
+        <td data-label="Nodo"><strong>{{ nodo.label }}</strong></td>
+        <td data-label="Rol">{{ nodo.role }}</td>
+        <td data-label="Estado">
           {% if nodo.status == "UP" %}
-          <mark>UP</mark>
+          <span class="status-text status-text--ok">UP</span>
           {% else %}
-          <ins>DOWN</ins>
+          <span class="status-text status-text--err"><span class="anomaly-dot"></span>DOWN</span>
           {% endif %}
         </td>
-        <td><small>{{ nodo.probe_status }}</small></td>
-        <td><code>{{ nodo.hostname }}</code></td>
-        <td>{{ nodo.db_engine }}</td>
-        <td>{{ nodo.records }}</td>
-        <td>{{ nodo.latency_ms }} ms</td>
-        <td><small>{{ nodo.detail }}</small></td>
+        <td data-label="Sonda">{{ nodo.probe_status }}</td>
+        <td data-label="Hostname" class="mono">{{ nodo.hostname }}</td>
+        <td data-label="Motor BD" class="mono">{{ nodo.db_engine }}</td>
+        <td data-label="Registros" class="mono">{{ nodo.records }}</td>
+        <td data-label="Latencia" class="mono">{{ nodo.latency_ms }} ms</td>
+        <td data-label="Detalle">{{ nodo.detail }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-</article>
+</div>

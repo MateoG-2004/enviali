@@ -1,0 +1,48 @@
+{% if ok %}
+  {% if envios %}
+    {% for item in envios %}
+    <article class="driver-card partial-fade">
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;">
+        <span class="shipment-row-code" style="font-size: 15px;">{{ item.tracking_code }}</span>
+        <span class="shipment-row-state mono">v{{ item.version }} · {{ item.peso_facturable_kg }} kg</span>
+      </div>
+      <div style="font-size: 14px; color: var(--fg);">{{ item.ultima_ubicacion }}</div>
+      <div style="font-size: 13px; color: var(--fg-muted);">{{ item.store_label }} · Zona {{ item.zona_codigo }}</div>
+
+      {% if item.estado == "DESPACHADO_TIENDA" %}
+      <form hx-post="/acciones/avanzar-estado" hx-target="#driver-msg-{{ loop.index }}" hx-swap="innerHTML">
+        <input type="hidden" name="tracking_code" value="{{ item.tracking_code }}">
+        <input type="hidden" name="nuevo_estado" value="EN_TRANSITO">
+        <input type="hidden" name="version_esperada" value="{{ item.version }}">
+        <input type="hidden" name="actor_rol" value="CHOFER">
+        <input type="hidden" name="ultima_ubicacion" value="Depósito Central Enviali">
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Confirmar ingreso en depósito</button>
+      </form>
+      {% elif item.estado == "EN_TRANSITO" %}
+      <form hx-post="/acciones/entregar" hx-target="#driver-msg-{{ loop.index }}" hx-swap="innerHTML" class="stack-xs">
+        <input type="hidden" name="tracking_code" value="{{ item.tracking_code }}">
+        <input type="hidden" name="version_esperada" value="{{ item.version }}">
+        <span class="field-label" style="margin-bottom: 0;">PIN / OTP de entrega del destinatario</span>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <div class="otp-row" data-otp-group>
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 1" autocomplete="one-time-code">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 2">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 3">
+            <input class="otp-box" type="text" inputmode="numeric" maxlength="1" aria-label="Dígito 4">
+            <input type="hidden" name="otp_pin" value="">
+          </div>
+          <button type="submit" class="btn btn-primary">Confirmar entrega</button>
+        </div>
+      </form>
+      {% endif %}
+      <div id="driver-msg-{{ loop.index }}"></div>
+    </article>
+    {% endfor %}
+  {% else %}
+  <div style="padding: 36px 0; text-align: center; font-size: 14px; color: var(--fg-muted);">
+    No hay envíos pendientes en esta etapa.
+  </div>
+  {% endif %}
+{% else %}
+<div class="feedback-note partial-fade">{{ detail }}</div>
+{% endif %}

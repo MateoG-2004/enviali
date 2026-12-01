@@ -1,8 +1,8 @@
-<article>
-  <header>
-    <strong>Prueba de concurrencia optimista — <code>{{ tracking_code }}</code> (versión disputada: <code>{{ version_esperada }}</code>)</strong>
-  </header>
-  <table>
+<div class="partial-fade">
+  <div style="font-size: 12.5px; color: var(--fg-muted); margin-bottom: 10px;">
+    Disputa optimista sobre <code class="mono">{{ tracking_code }}</code> (versión esperada: <code class="mono">{{ version_esperada }}</code>)
+  </div>
+  <table class="hairline-table">
     <thead>
       <tr>
         <th>Actor concurrente</th>
@@ -13,23 +13,25 @@
     <tbody>
       {% for r in resultados %}
       <tr>
-        <td><strong>{{ r.actor }}</strong></td>
-        <td>
+        <td data-label="Actor"><strong>{{ r.actor }}</strong></td>
+        <td data-label="HTTP Status">
           {% if r.status_code == 200 %}
-          <mark>{{ r.status_code }} OK</mark>
+          <span class="status-text status-text--ok">{{ r.status_code }} OK</span>
+          {% elif r.status_code == 409 %}
+          <span class="status-text status-text--err"><span class="anomaly-dot"></span>{{ r.status_code }} Conflict</span>
           {% else %}
-          <ins>{{ r.status_code }} Conflict</ins>
+          <span class="status-text status-text--err"><span class="anomaly-dot"></span>HTTP {{ r.status_code }}</span>
           {% endif %}
         </td>
-        <td>
+        <td data-label="Resultado" class="mono">
           {% if r.status_code == 200 %}
-          Actualizado a <code>{{ r.payload.estado }}</code> (nueva versión: <code>{{ r.payload.version }}</code>)
+          {{ r.payload.estado }} (v{{ r.payload.version }})
           {% else %}
-          <code>{{ r.payload.detail }}</code>
+          {{ r.payload.detail }}
           {% endif %}
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-</article>
+</div>

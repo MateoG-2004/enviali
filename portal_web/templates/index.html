@@ -1,184 +1,851 @@
+{% macro nav_icon(name) %}
+  {% if name == "search" %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="11" cy="11" r="7"/><path d="M20 20L16.65 16.65"/>
+  </svg>
+  {% elif name == "nodes" %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/>
+    <circle cx="7" cy="7" r="0.8" fill="currentColor"/><circle cx="7" cy="17" r="0.8" fill="currentColor"/>
+  </svg>
+  {% elif name == "list" %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M8 6H20M8 12H20M8 18H20"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>
+  </svg>
+  {% elif name == "box" %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z"/><path d="M12 22V12M12 12L20 6.5M12 12L4 6.5"/>
+  </svg>
+  {% elif name == "truck" %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="6" width="12" height="10" rx="1"/><path d="M14 9H19L22 12.5V16H14"/><circle cx="6.5" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/>
+  </svg>
+  {% else %}
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5C2.5 16 5.4 14 9 14C12.6 14 15.5 16 15.5 19.5"/>
+    <circle cx="17" cy="9" r="2.5"/><path d="M17 14C19.5 14 21.5 15.5 21.5 18.5"/>
+  </svg>
+  {% endif %}
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Enviali — Portal Distribuido (M2–M4)</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#FAFAF7" id="meta-theme-color">
+  <title>Enviali — Operación y trazabilidad logística</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('enviali-theme');
+        var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        if (theme === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          var meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', '#111110');
+        }
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/layout.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <script src="https://unpkg.com/htmx.org@2.0.3" defer></script>
+  <script src="/static/js/portal.js" defer></script>
 </head>
 <body>
-  <main class="container">
-    <header>
-      <hgroup>
-        <h1>Enviali — Plataforma Distribuida de Logística y Tracking</h1>
-        <p>Módulos 2–4 · Microservicios autónomos, REST síncrono, Redis Pub/Sub, Control Optimista (<code>409</code>), API Gateway Nginx y Service Registry</p>
-      </hgroup>
-      <button
-        type="button"
-        hx-get="/partials/nodos"
-        hx-target="#nodos-panel"
-        hx-swap="innerHTML"
-      >
-        Actualizar estado de nodos
-      </button>
+  <div class="paper-grain" aria-hidden="true"></div>
+  <div class="edge-blur" id="edge-blur" aria-hidden="true"><span></span></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button type="button" class="brand" id="brand-home-btn" data-tab="{{ default_tab }}">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.5L20 7V17L12 21.5L4 17V7L12 2.5Z"/>
+            <path d="M12 21.5V12M12 12L20 7M12 12L4 7"/>
+          </svg>
+          <span>Enviali</span>
+        </button>
+
+        <nav class="top-nav" id="top-nav" aria-label="Navegación principal">
+          {% for t in tabs %}
+          <button
+            type="button"
+            class="top-nav-btn {% if t.id == default_tab %}is-active{% endif %}"
+            data-tab="{{ t.id }}"
+          >{{ t.label }}</button>
+          {% endfor %}
+          <span class="nav-indicator" aria-hidden="true"></span>
+        </nav>
+
+        <div class="topbar-right">
+          <button type="button" class="role-trigger" id="open-login-btn" data-open-login aria-haspopup="dialog">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              {% if role == "PUBLIC" %}
+              <rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7C8 4.8 9.8 3 12 3C14.2 3 16 4.8 16 7V11"/>
+              {% else %}
+              <circle cx="12" cy="8" r="3.5"/><path d="M5 19.5C5 16 8 14 12 14C16 14 19 16 19 19.5"/>
+              {% endif %}
+            </svg>
+            <span>{{ trigger_label }}</span>
+          </button>
+
+          <button type="button" class="util-btn" id="theme-toggle" aria-label="Cambiar tema claro u oscuro" title="Cambiar tema">
+            <svg class="theme-glyph" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5"/>
+              <path d="M12 3.5A8.5 8.5 0 0 0 12 20.5Z" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <section id="nodos-panel">
-      {% include "_nodos.html" %}
-    </section>
-
-    <section>
-      <h2>1. Checkout Síncrono (Tienda → Central REST + Evento Pub/Sub)</h2>
-      <article>
-        <form hx-post="/acciones/checkout" hx-target="#resultado-m3" hx-swap="innerHTML">
-          <div class="grid">
-            <label>
-              Tienda
-              <select name="store_id">
-                <option value="tienda-1">Tienda 1 — Indumentaria</option>
-                <option value="tienda-2">Tienda 2 — Alimentos</option>
-              </select>
-            </label>
-            <label>
-              SKU Producto
-              <select name="producto_sku">
-                <option value="IND-REM-001">IND-REM-001 (Remera Algodón)</option>
-                <option value="IND-CAM-002">IND-CAM-002 (Campera Urbana)</option>
-                <option value="ALI-YER-001">ALI-YER-001 (Yerba Orgánica 1kg)</option>
-                <option value="ALI-CAF-002">ALI-CAF-002 (Café Especialidad 500g)</option>
-              </select>
-            </label>
-            <label>
-              Cantidad
-              <input type="number" name="cantidad" value="1" min="1" max="50" required>
-            </label>
-            <label>
-              Zona tarifaria
-              <select name="zona_codigo">
-                <option value="1">Zona 1 — Córdoba Capital</option>
-                <option value="2" selected>Zona 2 — Interior / Gran Córdoba</option>
-                <option value="3">Zona 3 — Nacional</option>
-              </select>
-            </label>
-          </div>
-          <div class="grid">
-            <label>
-              Email comprador
-              <input type="email" name="comprador_email" value="comprador@enviali.test" required>
-            </label>
-            <label>
-              Dirección destino
-              <input type="text" name="direccion_destino" value="Av. Colón 500, Córdoba" required>
-            </label>
-          </div>
-          <button type="submit">Ejecutar Checkout Síncrono</button>
-        </form>
-      </article>
-    </section>
-
-    <section>
-      <h2>2. Transición de Estado y Prueba de Concurrencia (Control Optimista <code>version</code>)</h2>
-      <div class="grid">
-        <article>
-          <header><strong>Avanzar estado en Central (con <code>version_esperada</code>)</strong></header>
-          <form hx-post="/acciones/avanzar-estado" hx-target="#resultado-m3" hx-swap="innerHTML">
-            <label>
-              Tracking Code
-              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
-            </label>
-            <div class="grid">
-              <label>
-                Nuevo estado
-                <select name="nuevo_estado">
-                  <option value="DESPACHADO_TIENDA">DESPACHADO_TIENDA</option>
-                  <option value="EN_TRANSITO">EN_TRANSITO</option>
-                  <option value="ENTREGADO">ENTREGADO</option>
-                </select>
-              </label>
-              <label>
-                Versión esperada
-                <input type="number" name="version_esperada" value="1" min="1" required>
-              </label>
-            </div>
-            <input type="hidden" name="actor_rol" value="OPERADOR">
-            <button type="submit">Actualizar estado</button>
-          </form>
-        </article>
-
-        <article>
-          <header><strong>Simular 2 escrituras simultáneas (200 + 409)</strong></header>
-          <form hx-post="/acciones/probar-concurrencia" hx-target="#resultado-m3" hx-swap="innerHTML">
-            <label>
-              Tracking Code
-              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
-            </label>
-            <div class="grid">
-              <label>
-                Estado a disputar
-                <select name="nuevo_estado">
-                  <option value="DESPACHADO_TIENDA">DESPACHADO_TIENDA</option>
-                  <option value="EN_TRANSITO">EN_TRANSITO</option>
-                  <option value="ENTREGADO">ENTREGADO</option>
-                </select>
-              </label>
-              <label>
-                Versión esperada inicial
-                <input type="number" name="version_esperada" value="1" min="1" required>
-              </label>
-            </div>
-            <button type="submit" class="secondary">Disparar colisión concurrente</button>
-          </form>
-        </article>
+    <main class="page-main" id="app-main">
+      {% if not central_up %}
+      <div class="feedback-note feedback-note--warn" style="margin-top: 0; margin-bottom: 24px;" role="status">
+        <span class="status-text status-text--warn">
+          <span class="anomaly-dot"></span>
+          <span>Nodo Central fuera de línea — lectura en modo resiliente sobre réplicas locales SQLite.</span>
+        </span>
       </div>
+      {% endif %}
 
-      <div id="resultado-m3"></div>
-    </section>
-
-    <section>
-      <h2>3. Tracking Comparado: Central (PostgreSQL) vs. Réplica Local (SQLite)</h2>
-      <article>
-        <form hx-get="/partials/tracking" hx-target="#tracking-panel" hx-swap="innerHTML">
-          <div class="grid">
-            <label>
-              Tracking Code
-              <input type="text" name="tracking_code" placeholder="ENV-XXXXXXXX" required>
-            </label>
-            <label>
-              Tienda de la réplica SQLite
-              <select name="store_id">
-                <option value="tienda-1">Tienda 1 — Indumentaria</option>
-                <option value="tienda-2">Tienda 2 — Alimentos</option>
-              </select>
-            </label>
+      {# =========================================================
+         ROL: PUBLIC
+         ========================================================= #}
+      {% if role == "PUBLIC" %}
+      <section class="view-pane" data-role-panel="track">
+        <div class="narrow-container stack-md">
+          <div>
+            <h1 class="page-title">Rastrear un envío</h1>
+            <p class="page-sub">Consultá el progreso en PostgreSQL Central y su respaldo automático en la réplica SQLite de la tienda de origen.</p>
           </div>
-          <button type="submit">Consultar Central y Réplica SQLite</button>
-        </form>
-      </article>
-      <div id="tracking-panel"></div>
-    </section>
 
-    <section>
-      <h2>4. Service Registry (Redis TTL) y Contratos OpenAPI (M4)</h2>
-      <article>
-        <p>
-          <strong>API Gateway Nginx:</strong> <code>{{ gateway_url }}</code>
-          · <a href="http://localhost:8090/docs" target="_blank" rel="noopener">Swagger Central (:8090/docs)</a>
-          · <a href="http://localhost:8090/openapi.json" target="_blank" rel="noopener">OpenAPI Central JSON</a>
-          · <a href="http://localhost:8090/tienda-1/openapi.json" target="_blank" rel="noopener">OpenAPI Tienda 1 JSON</a>
-          · <a href="http://localhost:8090/tienda-2/openapi.json" target="_blank" rel="noopener">OpenAPI Tienda 2 JSON</a>
-        </p>
-        <button
-          type="button"
-          hx-get="/partials/registry"
-          hx-target="#registry-panel"
-          hx-swap="innerHTML"
-        >
-          Consultar Service Registry (Redis TTL)
-        </button>
-      </article>
-      <div id="registry-panel"></div>
-    </section>
-  </main>
+          <form
+            class="surface-card stack-sm"
+            hx-get="/partials/tracking"
+            hx-target="#tracking-panel"
+            hx-swap="innerHTML"
+            hx-indicator="#public-track-skel"
+          >
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label" for="public-track-input">Código de seguimiento</label>
+                <div class="search-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"/><path d="M20 20L16.65 16.65"/>
+                  </svg>
+                  <input class="input mono" id="public-track-input" name="tracking_code" type="text" placeholder="ENV-A7BB0948" required autocomplete="off">
+                </div>
+              </div>
+
+              <div>
+                <label class="field-label" for="public-store-select">Réplica de origen</label>
+                <select class="select" id="public-store-select" name="store_id">
+                  <option value="tienda-1">Tienda 1 — Indumentaria</option>
+                  <option value="tienda-2">Tienda 2 — Alimentos</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--fg-muted);">
+                <span>Ejemplos:</span>
+                <button type="button" class="quiet-link mono" data-sample-track="ENV-A7BB0948" style="min-height: 36px; font-size: 12.5px;">ENV-A7BB0948</button>
+                <button type="button" class="quiet-link mono" data-sample-track="ENV-9F2C410E" style="min-height: 36px; font-size: 12.5px;">ENV-9F2C410E</button>
+                <button type="button" class="quiet-link mono" data-sample-track="ENV-10E5FA99" style="min-height: 36px; font-size: 12.5px;">ENV-10E5FA99</button>
+              </div>
+              <button type="submit" class="btn btn-primary">Consultar</button>
+            </div>
+
+            <div id="public-track-skel" class="htmx-indicator stack-xs" aria-hidden="true">
+              <div class="skeleton-bar" style="width: 60%;"></div>
+              <div class="skeleton-bar" style="width: 90%;"></div>
+            </div>
+          </form>
+
+          <div class="disclosure-panel" data-auto-disclosure>
+            <div class="disclosure-inner" id="tracking-panel"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="status" hidden>
+        <div class="stack-md">
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <h1 class="page-title">Estado de nodos</h1>
+              <p class="page-sub">Disponibilidad en tiempo real del núcleo distribuido y de las tiendas satélite.</p>
+            </div>
+            <button
+              type="button"
+              class="quiet-link"
+              hx-get="/partials/nodos"
+              hx-target="#nodos-panel"
+              hx-swap="innerHTML"
+              hx-indicator="#public-nodos-skel"
+            >Actualizar estado</button>
+          </div>
+
+          <div id="public-nodos-skel" class="htmx-indicator" aria-hidden="true">
+            <div class="skeleton-bar" style="width: 100%; height: 42px;"></div>
+          </div>
+
+          <div class="surface-card" id="nodos-panel">
+            {% include "_nodos.html" %}
+          </div>
+        </div>
+      </section>
+
+      {# =========================================================
+         ROL: TIENDA
+         ========================================================= #}
+      {% elif role == "TIENDA" %}
+      <section class="view-pane" data-role-panel="store-shipments">
+        <div class="stack-md">
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <h1 class="page-title">Mis envíos · {{ store_label }}</h1>
+              <p class="page-sub">Vista multi-tenant aislada exclusivamente a tu tienda. Seleccioná un envío para ver su línea de tiempo o despacharlo.</p>
+            </div>
+            <button type="button" class="quiet-link" data-switch-tab="store-new">Nuevo envío</button>
+          </div>
+
+          <div class="master-detail" id="master-detail-grid">
+            <div class="master-col stack-sm">
+              <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/><path d="M20 20L16.65 16.65"/>
+                </svg>
+                <input
+                  class="input"
+                  id="master-search"
+                  name="q"
+                  type="search"
+                  placeholder="Filtrar por código o destino…"
+                  hx-get="/partials/envios"
+                  hx-trigger="input changed delay:220ms, search"
+                  hx-target="#master-list-slot"
+                  hx-swap="innerHTML"
+                >
+              </div>
+
+              <div
+                class="shipment-list"
+                id="master-list-slot"
+                hx-get="/partials/envios"
+                hx-include="#master-search"
+                hx-trigger="enviali:envios-changed from:body"
+                hx-swap="innerHTML"
+              >
+                {% with ok=envios_ctx.ok, envios=envios_ctx.envios, detail=envios_ctx.detail, selected=(envios_ctx.envios[0].tracking_code if envios_ctx.envios else '') %}
+                  {% include "_envios_lista.html" %}
+                {% endwith %}
+              </div>
+            </div>
+
+            <div class="detail-col" id="detail-pane-slot"
+              {% if envios_ctx.ok and envios_ctx.envios %}
+              hx-get="/partials/envio-detalle?tracking_code={{ envios_ctx.envios[0].tracking_code }}&store_id={{ envios_ctx.envios[0].tienda_id }}"
+              hx-trigger="load"
+              hx-swap="innerHTML"
+              {% endif %}
+            >
+              {% if not (envios_ctx.ok and envios_ctx.envios) %}
+              <div class="surface-card" style="color: var(--fg-muted); font-size: 14px;">
+                Todavía no hay envíos registrados para {{ store_label }}. Podés generar el primero desde «Nuevo envío».
+              </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="store-new" hidden>
+        <div class="stack-md">
+          <div>
+            <h1 class="page-title">Nuevo envío · {{ store_label }}</h1>
+            <p class="page-sub">Cotizá por peso volumétrico y confirmá el checkout para emitir el código de seguimiento y su OTP de entrega.</p>
+          </div>
+
+          <div class="grid-checkout">
+            <form class="surface-card stack-sm" hx-post="/acciones/checkout" hx-target="#resultado-m3" hx-swap="innerHTML">
+              <input type="hidden" name="store_id" value="{{ tienda_id }}">
+
+              <div>
+                <label class="field-label" for="store-sku">Producto del catálogo ({{ store_label }})</label>
+                <select class="select" id="store-sku" name="producto_sku">
+                  {% for prod in store_catalog %}
+                  <option value="{{ prod.sku }}">{{ prod.sku }} — {{ prod.nombre }} (${{ "%.0f"|format(prod.precio) }})</option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="store-qty">Cantidad</label>
+                  <input class="input mono" id="store-qty" name="cantidad" type="number" min="1" max="50" value="1" required>
+                </div>
+                <div>
+                  <label class="field-label" for="store-zona">Zona tarifaria</label>
+                  <select class="select" id="store-zona" name="zona_codigo">
+                    <option value="1">Zona 1 — CABA / AMBA (×1.0)</option>
+                    <option value="2" selected>Zona 2 — Centro / Interior cercano (×1.45)</option>
+                    <option value="3">Zona 3 — Regional / Distancia larga (×2.1)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="field-label" for="store-email">Email del comprador</label>
+                <input class="input" id="store-email" name="comprador_email" type="email" value="comprador@enviali.local" required>
+              </div>
+
+              <div>
+                <label class="field-label" for="store-addr">Dirección de destino</label>
+                <input class="input" id="store-addr" name="direccion_destino" type="text" value="Av. Corrientes 1250, CABA" required>
+              </div>
+
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 6px;">
+                <button
+                  type="button"
+                  class="quiet-link"
+                  hx-post="/acciones/cotizar"
+                  hx-include="closest form"
+                  hx-target="#cotizacion-panel"
+                  hx-swap="innerHTML"
+                >Calcular tarifa</button>
+                <button type="submit" class="btn btn-primary">Confirmar envío</button>
+              </div>
+            </form>
+
+            <div class="stack-sm">
+              <div class="disclosure-panel" data-auto-disclosure>
+                <div class="disclosure-inner" id="cotizacion-panel"></div>
+              </div>
+              <div class="disclosure-panel" data-auto-disclosure>
+                <div class="disclosure-inner" id="resultado-m3"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="store-replica" hidden>
+        <div class="narrow-container stack-md">
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <h1 class="page-title">Mi réplica SQLite · {{ store_label }}</h1>
+              <p class="page-sub">Lectura operativa local con reconciliación manual contra Central cuando vuelve la conectividad.</p>
+            </div>
+            <button
+              type="button"
+              class="quiet-link"
+              hx-get="/partials/failover?store_id={{ tienda_id }}"
+              hx-target="#store-failover-slot"
+              hx-swap="innerHTML"
+            >Actualizar estado</button>
+          </div>
+
+          <div class="surface-card stack-sm">
+            <div
+              id="store-failover-slot"
+              hx-get="/partials/failover?store_id={{ tienda_id }}"
+              hx-trigger="enviali:tab-shown, enviali:failover-changed from:body"
+              hx-swap="innerHTML"
+              data-lazy-load
+            >
+              {% with items=failover_items %}
+                {% include "_failover.html" %}
+              {% endwith %}
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border);">
+              <span style="font-size: 13px; color: var(--fg-muted);">Sincroniza los estados desde Central hacia la base local SQLite.</span>
+              <button
+                type="button"
+                class="btn btn-primary"
+                hx-post="/acciones/reconciliar"
+                hx-vals='{"store_id": "{{ tienda_id }}"}'
+                hx-target="#store-reconcile-out"
+                hx-swap="innerHTML"
+                hx-indicator="#store-reconcile-skel"
+              >Reconciliar réplicas</button>
+            </div>
+
+            <div id="store-reconcile-skel" class="htmx-indicator" aria-hidden="true">
+              <div class="skeleton-bar" style="width: 100%; height: 32px;"></div>
+            </div>
+            <div id="store-reconcile-out"></div>
+          </div>
+        </div>
+      </section>
+
+      {# =========================================================
+         ROL: CHOFER
+         ========================================================= #}
+      {% elif role == "CHOFER" %}
+      <section class="view-pane" data-role-panel="driver-deliveries">
+        <div class="narrow-container stack-md">
+          <div>
+            <h1 class="page-title">Entregas en ruta</h1>
+            <p class="page-sub">Confirmá el ingreso al depósito (doble check) o validá la entrega final con el OTP de 4 dígitos del destinatario.</p>
+          </div>
+
+          <div class="seg-tabs" role="tablist" aria-label="Etapa de entrega">
+            <button
+              type="button"
+              class="seg-tab is-active"
+              data-filter-input="driver-estado-input"
+              data-filter-val="DESPACHADO_TIENDA"
+              hx-get="/partials/chofer-entregas?estado=DESPACHADO_TIENDA"
+              hx-target="#chofer-cards-slot"
+              hx-swap="innerHTML"
+            >Por retirar</button>
+            <button
+              type="button"
+              class="seg-tab"
+              data-filter-input="driver-estado-input"
+              data-filter-val="EN_TRANSITO"
+              hx-get="/partials/chofer-entregas?estado=EN_TRANSITO"
+              hx-target="#chofer-cards-slot"
+              hx-swap="innerHTML"
+            >En tránsito</button>
+            <span class="seg-indicator" aria-hidden="true"></span>
+          </div>
+          <input type="hidden" id="driver-estado-input" name="estado" value="DESPACHADO_TIENDA">
+
+          <div
+            class="stack-sm"
+            id="chofer-cards-slot"
+            hx-get="/partials/chofer-entregas"
+            hx-include="#driver-estado-input"
+            hx-trigger="load, enviali:envios-changed from:body"
+            hx-swap="innerHTML"
+          >
+            <div class="skeleton-bar" style="height: 110px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="driver-search" hidden>
+        <div class="narrow-container stack-md">
+          <div>
+            <h1 class="page-title">Buscar envío</h1>
+            <p class="page-sub">Consultá el estado en Central y en la réplica local de tienda antes de coordinar una entrega.</p>
+          </div>
+
+          <form
+            class="surface-card stack-sm"
+            hx-get="/partials/tracking"
+            hx-target="#driver-search-result"
+            hx-swap="innerHTML"
+          >
+            <div class="form-grid-2">
+              <div>
+                <label class="field-label" for="driver-track-input">Código de seguimiento</label>
+                <div class="search-wrap">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"/><path d="M20 20L16.65 16.65"/>
+                  </svg>
+                  <input class="input mono" id="driver-track-input" name="tracking_code" type="text" placeholder="ENV-A7BB0948" required autocomplete="off">
+                </div>
+              </div>
+
+              <div>
+                <label class="field-label" for="driver-store-select">Tienda de origen</label>
+                <select class="select" id="driver-store-select" name="store_id">
+                  <option value="tienda-1">Tienda 1 — Indumentaria</option>
+                  <option value="tienda-2">Tienda 2 — Alimentos</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-primary">Buscar</button>
+            </div>
+          </form>
+
+          <div class="disclosure-panel" data-auto-disclosure>
+            <div class="disclosure-inner" id="driver-search-result"></div>
+          </div>
+        </div>
+      </section>
+
+      {# =========================================================
+         ROL: ADMIN
+         ========================================================= #}
+      {% else %}
+      <section class="view-pane" data-role-panel="admin-shipments">
+        <div class="stack-md">
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <h1 class="page-title">Envíos globales</h1>
+              <p class="page-sub">Visibilidad completa de ambas tiendas con transiciones operativas y validación OTP.</p>
+            </div>
+
+            <div class="seg-tabs" role="tablist" aria-label="Filtrar por tienda">
+              <button
+                type="button"
+                class="seg-tab is-active"
+                data-filter-input="admin-store-filter"
+                data-filter-val="ALL"
+                hx-get="/partials/envios?store_filter=ALL"
+                hx-include="#master-search"
+                hx-target="#master-list-slot"
+                hx-swap="innerHTML"
+              >Todas</button>
+              <button
+                type="button"
+                class="seg-tab"
+                data-filter-input="admin-store-filter"
+                data-filter-val="tienda-1"
+                hx-get="/partials/envios?store_filter=tienda-1"
+                hx-include="#master-search"
+                hx-target="#master-list-slot"
+                hx-swap="innerHTML"
+              >Tienda 1</button>
+              <button
+                type="button"
+                class="seg-tab"
+                data-filter-input="admin-store-filter"
+                data-filter-val="tienda-2"
+                hx-get="/partials/envios?store_filter=tienda-2"
+                hx-include="#master-search"
+                hx-target="#master-list-slot"
+                hx-swap="innerHTML"
+              >Tienda 2</button>
+              <span class="seg-indicator" aria-hidden="true"></span>
+            </div>
+            <input type="hidden" id="admin-store-filter" name="store_filter" value="ALL">
+          </div>
+
+          <div class="master-detail" id="master-detail-grid">
+            <div class="master-col stack-sm">
+              <div class="search-wrap">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"/><path d="M20 20L16.65 16.65"/>
+                </svg>
+                <input
+                  class="input"
+                  id="master-search"
+                  name="q"
+                  type="search"
+                  placeholder="Buscar tracking, tienda o ubicación…"
+                  hx-get="/partials/envios"
+                  hx-include="#admin-store-filter"
+                  hx-trigger="input changed delay:220ms, search"
+                  hx-target="#master-list-slot"
+                  hx-swap="innerHTML"
+                >
+              </div>
+
+              <div
+                class="shipment-list"
+                id="master-list-slot"
+                hx-get="/partials/envios"
+                hx-include="#master-search,#admin-store-filter"
+                hx-trigger="enviali:envios-changed from:body"
+                hx-swap="innerHTML"
+              >
+                {% with ok=envios_ctx.ok, envios=envios_ctx.envios, detail=envios_ctx.detail, selected=(envios_ctx.envios[0].tracking_code if envios_ctx.envios else '') %}
+                  {% include "_envios_lista.html" %}
+                {% endwith %}
+              </div>
+            </div>
+
+            <div class="detail-col" id="detail-pane-slot"
+              {% if envios_ctx.ok and envios_ctx.envios %}
+              hx-get="/partials/envio-detalle?tracking_code={{ envios_ctx.envios[0].tracking_code }}&store_id={{ envios_ctx.envios[0].tienda_id }}"
+              hx-trigger="load"
+              hx-swap="innerHTML"
+              {% endif %}
+            >
+              {% if not (envios_ctx.ok and envios_ctx.envios) %}
+              <div class="surface-card" style="color: var(--fg-muted); font-size: 14px;">
+                Sin envíos disponibles para mostrar el detalle.
+              </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="admin-infra" hidden>
+        <div class="stack-md">
+          <div>
+            <h1 class="page-title">Infraestructura y resiliencia</h1>
+            <p class="page-sub">Failover SQLite, sondas de disponibilidad, Service Registry con TTL en Redis y control de concurrencia optimista.</p>
+          </div>
+
+          <div class="surface-card">
+            <div class="surface-section stack-sm">
+              <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div>
+                  <h2 class="section-title">Failover y reconciliación</h2>
+                  <p class="section-desc">Estado de respaldo por tienda cuando Central deja de responder.</p>
+                </div>
+                <div style="display: flex; align-items: center; gap: 14px;">
+                  <button
+                    type="button"
+                    class="quiet-link"
+                    hx-get="/partials/failover?store_id=all"
+                    hx-target="#admin-failover-slot"
+                    hx-swap="innerHTML"
+                  >Refrescar</button>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    hx-post="/acciones/reconciliar"
+                    hx-vals='{"store_id": "all"}'
+                    hx-target="#admin-reconcile-out"
+                    hx-swap="innerHTML"
+                    hx-indicator="#admin-reconcile-skel"
+                  >Reconciliar réplicas</button>
+                </div>
+              </div>
+
+              <div
+                id="admin-failover-slot"
+                hx-get="/partials/failover?store_id=all"
+                hx-trigger="enviali:tab-shown, enviali:failover-changed from:body"
+                hx-swap="innerHTML"
+                data-lazy-load
+              >
+                <div class="skeleton-bar" style="height: 80px;"></div>
+              </div>
+
+              <div id="admin-reconcile-skel" class="htmx-indicator" aria-hidden="true">
+                <div class="skeleton-bar" style="height: 36px;"></div>
+              </div>
+              <div id="admin-reconcile-out"></div>
+            </div>
+
+            <div class="surface-section stack-sm">
+              <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;">
+                <div>
+                  <h2 class="section-title">Monitor de nodos</h2>
+                  <p class="section-desc">Salud de Central, Tienda 1 y Tienda 2.</p>
+                </div>
+                <button
+                  type="button"
+                  class="quiet-link"
+                  hx-get="/partials/nodos"
+                  hx-target="#admin-nodos-slot"
+                  hx-swap="innerHTML"
+                >Refrescar</button>
+              </div>
+
+              <div
+                id="admin-nodos-slot"
+                hx-get="/partials/nodos"
+                hx-trigger="enviali:tab-shown"
+                hx-swap="innerHTML"
+                data-lazy-load
+              >
+                {% include "_nodos.html" %}
+              </div>
+            </div>
+
+            <div class="surface-section stack-sm">
+              <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div>
+                  <h2 class="section-title">Service Registry y Gateway HTTPS</h2>
+                  <p class="section-desc">Instancias registradas vía Redis TTL y contratos OpenAPI en Nginx.</p>
+                </div>
+                <button
+                  type="button"
+                  class="quiet-link"
+                  hx-get="/partials/registry"
+                  hx-target="#admin-registry-slot"
+                  hx-swap="innerHTML"
+                >Refrescar</button>
+              </div>
+
+              <div
+                id="admin-registry-slot"
+                hx-get="/partials/registry"
+                hx-trigger="enviali:tab-shown"
+                hx-swap="innerHTML"
+                data-lazy-load
+              >
+                <div class="skeleton-bar" style="height: 60px;"></div>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding-top: 6px;">
+                <a class="quiet-link" href="{{ gateway_public_url }}/docs" target="_blank" rel="noreferrer">
+                  <span>Swagger Central</span>
+                  <span class="arrow-ne" aria-hidden="true">↗</span>
+                </a>
+                <a class="quiet-link" href="{{ gateway_public_url }}/openapi.json" target="_blank" rel="noreferrer">
+                  <span>OpenAPI Central</span>
+                  <span class="arrow-ne" aria-hidden="true">↗</span>
+                </a>
+                <a class="quiet-link" href="{{ gateway_public_url }}/tienda-1/openapi.json" target="_blank" rel="noreferrer">
+                  <span>OpenAPI Tienda 1</span>
+                  <span class="arrow-ne" aria-hidden="true">↗</span>
+                </a>
+                <a class="quiet-link" href="{{ gateway_public_url }}/tienda-2/openapi.json" target="_blank" rel="noreferrer">
+                  <span>OpenAPI Tienda 2</span>
+                  <span class="arrow-ne" aria-hidden="true">↗</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="surface-section stack-sm">
+              <div>
+                <h2 class="section-title">Concurrencia optimista (M3)</h2>
+                <p class="section-desc">Dispara dos solicitudes PATCH simultáneas sobre la misma versión para verificar 200 OK + 409 Conflict.</p>
+              </div>
+
+              <form
+                class="stack-sm"
+                hx-post="/acciones/probar-concurrencia"
+                hx-target="#concurrencia-panel"
+                hx-swap="innerHTML"
+              >
+                <div class="form-grid-2">
+                  <div>
+                    <label class="field-label" for="conc-code">Tracking Code</label>
+                    <input
+                      class="input mono"
+                      id="conc-code"
+                      name="tracking_code"
+                      type="text"
+                      value="{{ envios_ctx.envios[0].tracking_code if envios_ctx.envios else 'ENV-A7BB0948' }}"
+                      required
+                    >
+                  </div>
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="conc-estado">Estado destino</label>
+                      <select class="select" id="conc-estado" name="nuevo_estado">
+                        <option value="DESPACHADO_TIENDA" selected>DESPACHADO_TIENDA</option>
+                        <option value="EN_TRANSITO">EN_TRANSITO</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-label" for="conc-ver">Versión esperada</label>
+                      <input class="input mono" id="conc-ver" name="version_esperada" type="number" min="1" value="1" required>
+                    </div>
+                  </div>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end;">
+                  <button type="submit" class="btn btn-hairline">Simular carrera concurrente</button>
+                </div>
+              </form>
+
+              <div class="disclosure-panel" data-auto-disclosure>
+                <div class="disclosure-inner" id="concurrencia-panel"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-pane" data-role-panel="admin-users" hidden>
+        <div class="stack-md">
+          <div>
+            <h1 class="page-title">Usuarios y control de acceso</h1>
+            <p class="page-sub">Directorio de cuentas semilla RBAC y alta de nuevos operadores.</p>
+          </div>
+
+          <div class="grid-2">
+            <div class="surface-card stack-sm">
+              <h2 class="section-title">Cuentas iniciales</h2>
+              <table class="hairline-table">
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Rol</th>
+                    <th>Tienda</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for u in seed_users %}
+                  <tr>
+                    <td data-label="Email" class="mono">{{ u.email }}</td>
+                    <td data-label="Rol"><strong>{{ u.rol }}</strong></td>
+                    <td data-label="Tienda" class="mono">{{ u.tienda_id }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <form
+              class="surface-card stack-sm"
+              hx-post="/acciones/crear-usuario"
+              hx-target="#admin-user-feedback"
+              hx-swap="innerHTML"
+            >
+              <h2 class="section-title">Nuevo usuario</h2>
+              <div>
+                <label class="field-label" for="nu-email">Email</label>
+                <input class="input" id="nu-email" name="email" type="email" placeholder="operador@enviali.local" required>
+              </div>
+              <div>
+                <label class="field-label" for="nu-nombre">Nombre completo</label>
+                <input class="input" id="nu-nombre" name="nombre" type="text" placeholder="Nombre y apellido" required>
+              </div>
+              <div>
+                <label class="field-label" for="nu-pass">Contraseña inicial</label>
+                <input class="input" id="nu-pass" name="password" type="password" minlength="6" placeholder="Mínimo 6 caracteres" required>
+              </div>
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="nu-rol">Rol</label>
+                  <select class="select" id="nu-rol" name="rol">
+                    <option value="CHOFER">CHOFER</option>
+                    <option value="TIENDA">TIENDA</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                </div>
+                <div id="nu-tienda-wrap" hidden>
+                  <label class="field-label" for="nu-tienda">Tienda asignada</label>
+                  <select class="select" id="nu-tienda" name="tienda_id">
+                    <option value="tienda-1">tienda-1</option>
+                    <option value="tienda-2">tienda-2</option>
+                  </select>
+                </div>
+              </div>
+              <div style="display: flex; justify-content: flex-end; padding-top: 4px;">
+                <button type="submit" class="btn btn-primary">Crear usuario</button>
+              </div>
+              <div id="admin-user-feedback"></div>
+            </form>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+    </main>
+
+    <footer class="site-footer">
+      <span>Enviali · Operación logística distribuida</span>
+      <span class="mono">
+        {% if current_user %}{{ current_user.email }} · {{ role }}{% else %}Acceso público{% endif %}
+      </span>
+    </footer>
+  </div>
+
+  <nav class="mobile-tabbar" aria-label="Navegación móvil">
+    {% for t in tabs %}
+    <button
+      type="button"
+      class="mobile-tab-btn {% if t.id == default_tab %}is-active{% endif %}"
+      data-tab="{{ t.id }}"
+    >
+      {{ nav_icon(t.icon) }}
+      <span>{{ t.label }}</span>
+    </button>
+    {% endfor %}
+  </nav>
+
+  {% include "_login_modal.html" %}
 </body>
 </html>
