@@ -11,10 +11,10 @@ Enviali es una plataforma distribuida para centralizar la cotización de envíos
 
 ## Integrantes y Roles
 
-| Integrante | Legajo | Rol en Sprint 4 (M4) | Rotación Lead / Reviewer |
+| Integrante | Legajo | Rol en Sprint 5 (M5) | Rotación Lead / Reviewer |
 |---|---|---|---|
-| **Mateo Agustin Gomes** | `177320` | Lead Developer (M4) | Lead en M2, M4 y M6 · Reviewer en M1, M3 y M5 |
-| **Guillermo Gabriel Gimenez** | `179794` | Reviewer / QA (M4) | Lead en M1, M3 y M5 · Reviewer en M2, M4 y M6 |
+| **Guillermo Gabriel Gimenez** | `179794` | Lead Developer (M5) + Diseñador UI (`portal_web/` M5–M6) | Lead en M1, M3 y M5 · Reviewer en M2, M4 y M6 |
+| **Mateo Agustin Gomes** | `177320` | Reviewer / QA (M5) | Lead en M2, M4 y M6 · Reviewer en M1, M3 y M5 |
 
 ---
 
@@ -22,13 +22,13 @@ Enviali es una plataforma distribuida para centralizar la cotización de envíos
 
 Toda la solución utiliza herramientas gratuitas (**\$0**) y un stack unificado en **Python + FastAPI**:
 
-- **Portal web público (`https://enviali.vercel.app`):** **FastAPI + Jinja2 + CSS por CDN + HTMX/JS mínimo** desplegado en **Vercel Hobby** (`Root Directory = portal_web`, HTTPS gratuito sin dominio `.com` pago). Integra monitor M2 (`/`, `/partials/nodos`, `/health`), flujo M3 (checkout REST síncrono, avance de estado, prueba de colisión `409 Conflict` y comparativa Central vs. SQLite) y en M4 visor del **Service Registry** (`/partials/registry`), sondas `live + ready` y accesos directos a contratos OpenAPI.
+- **Portal web público (`https://enviali.vercel.app`):** **FastAPI + Jinja2 + CSS propio (Light/Dark) + HTMX/JS mínimo** desplegado en **Vercel Hobby** (`Root Directory = portal_web`, HTTPS gratuito sin dominio `.com` pago). Integra segregación SSR por rol (`PUBLIC`, `TIENDA`, `CHOFER`, `ADMIN`), login JWT en cookie `HttpOnly`, cotizador volumétrico, checkout con PIN OTP, doble check, visor de Service Registry (`/partials/registry`), estado de failover/reconciliación (`/partials/failover`) y degradación limpia `HTTP 200` sin túnel.
 - **Nodos distribuidos (Docker Compose — red `enviali-net`):**
-  - **API Gateway (`gateway`):** **Nginx (`nginx:1.27-alpine`, `${GATEWAY_PORT:-8090}:80`, `infra/nginx/nginx.conf`)** con resolución DNS dinámica (`127.0.0.11`) sin `depends_on` bloqueante; unifica `/api/v1/`, `/docs`, `/openapi.json`, `/central/`, `/tienda-1/`, `/tienda-2/` y `/gateway/health`.
-  - **Nodo Central (`central`):** API FastAPI `0.4.0` (`services/central/`, contrato formal en `contracts/central-openapi.json`) + **PostgreSQL 16** (`postgres-central`, volumen `postgres_central_data`). Expone cotización (`/api/v1/cotizar`), envíos y control optimista (`/api/v1/envios/{tracking_code}/estado` → `409 Conflict`), sondas `/health/live` vs. `/health/ready`, autorregistro en Redis y discovery (`/api/v1/registry`).
+  - **API Gateway (`gateway`):** **Nginx (`nginx:1.27-alpine`, `infra/nginx/`)** con **HTTPS/TLS 1.2+1.3** (`${GATEWAY_TLS_PORT:-8443}:443`) usando CA interna autogenerada (`enviali-ca.crt`), HSTS y redirección `301` desde `:8090` (preservando `/gateway/health`); resolución DNS dinámica (`127.0.0.11`) sin `depends_on` bloqueante hacia `central` ni `redis`.
+  - **Nodo Central (`central`):** API FastAPI `0.5.0` (`services/central/`, contrato formal en `contracts/central-openapi.json`, `14` paths) + **PostgreSQL 16** (`postgres-central`, tablas `usuarios` con `bcrypt`, `tarifas_zona`, `envios` con `otp_hash` y `version`, `historial_estados`). Implementa JWT `HS256`, RBAC multi-tenant, doble check en depósito, validación OTP/PIN de 4 dígitos con `hmac.compare_digest`, control optimista (`409`), sondas `/health/live` vs. `/health/ready`, autorregistro en Redis y discovery (`/api/v1/registry`).
   - **Broker y Service Registry (`redis`):** `redis:7-alpine` operando simultáneamente el canal Pub/Sub `enviali:eventos:envios` y el registro dinámico `enviali:registry:*` (heartbeat `5s`, expiración TTL `15s`).
-  - **Nodos E-commerce (`tienda-1`, `tienda-2`):** Contenedores independientes (`services/ecommerce/`, imagen `enviali-ecommerce:local`, contrato en `contracts/ecommerce-openapi.json`) con **SQLite** aislado por volumen (`tienda1_data`, `tienda2_data`), descubrimiento *client-side* de `central` vía Redis Registry con fallback seguro (`POST /checkout`), worker `redis.asyncio` idempotente, sondas `/health/live` vs. `/health/ready` y lectura local `/replica/tracking/{tracking_code}` sin `depends_on` respecto de `central`.
-  - **Evolución incremental (M5–M6):** **JWT + OTP/PIN + TLS autofirmado en Nginx** (M5) y **Circuit Breaker (`pybreaker`) + Retry/Caché Redis + escalado `--scale central=3` + Locust** (M6).
+  - **Nodos E-commerce (`tienda-1`, `tienda-2`):** Contenedores independientes (`services/ecommerce/`, contrato `0.5.0` en `contracts/ecommerce-openapi.json`, `11` paths) con **SQLite** aislado por volumen (`tienda1_data`, `tienda2_data`), validación TLS real con CA (`ssl.create_default_context`), cliente JWT automático (`_CentralTokenProvider`), discovery *client-side*, worker `redis.asyncio`, lectura local `/replica/tracking/{code}`, `/failover/status` y reconciliación explícita (`POST /replica/reconciliar`).
+  - **Evolución incremental (M6):** **Circuit Breaker (`pybreaker`) + Retry/Caché Redis + escalado `--scale central=3` + Locust**.
 - **Exposición pública en demos:** **Cloudflare Tunnel (`cloudflared`)** gratuito con HTTPS para conectar el portal en Vercel con los contenedores Docker locales sin contratar VPS ni dominio pago.
 
 ### Diagrama General del Sistema
@@ -83,18 +83,18 @@ flowchart LR
 | **Sprint 1** (Sem 1–2) | M1: Arquitectura | Entrega 0 (Plan del proyecto) y Entrega 1 (Modelo 4+1, sin código) | [`v0-plan-proyecto`](https://github.com/MateoG-2004/enviali/releases/tag/v0-plan-proyecto) / [`v1-arquitectura`](https://github.com/MateoG-2004/enviali/releases/tag/v1-arquitectura) | Lead: G. Gimenez · QA: M. Gomes | **Completado** |
 | **Sprint 2** (Sem 3–4) | M2: Infraestructura | Entrega 2: Nodos separados en Docker Compose (`enviali-net`) + Portal en Vercel Hobby | [`v2-infraestructura`](https://github.com/MateoG-2004/enviali/releases/tag/v2-infraestructura) | Lead: M. Gomes · QA: G. Gimenez | **Completado** |
 | **Sprint 3** (Sem 5–7) | M3: Comunicación | Entrega 3: REST síncrono + Redis Pub/Sub + control optimista | [`v3-comunicacion`](https://github.com/MateoG-2004/enviali/releases/tag/v3-comunicacion) | Lead: G. Gimenez · QA: M. Gomes | **Completado** |
-| **Sprint 4** (Sem 8–10) | M4: Middleware | Entrega 4: Contratos OpenAPI + API Gateway Nginx + Service Registry Redis TTL | `v4-middleware` | Lead: M. Gomes · QA: G. Gimenez | **En revisión** |
-| **Sprint 5** (Sem 11–13) | M5: Seguridad | Entrega 5: JWT + OTP/PIN + HTTPS/TLS + Failover + Informe amenazas | `v5-seguridad` | Lead: G. Gimenez · QA: M. Gomes | Pendiente |
+| **Sprint 4** (Sem 8–10) | M4: Middleware | Entrega 4: Contratos OpenAPI + API Gateway Nginx + Service Registry Redis TTL | [`v4-middleware`](https://github.com/MateoG-2004/enviali/releases/tag/v4-middleware) | Lead: M. Gomes · QA: G. Gimenez | **Completado** |
+| **Sprint 5** (Sem 11–13) | M5: Seguridad | Entrega 5: JWT + RBAC + OTP/PIN + HTTPS/TLS + Failover + Informe STRIDE + UI | `v5-seguridad` | Lead/UI: G. Gimenez · QA: M. Gomes | **En revisión** |
 | **Sprint 6** (Sem 14–15) | M6: Escalabilidad | Entrega 6: Circuit Breaker + Retry/Caché + Escalado + Locust + Demo | `v6-final` | Lead: M. Gomes · QA: G. Gimenez | Pendiente |
 
 ---
 
-## Cómo Levantar el Entorno Localmente (Paso a Paso · Sprint 4)
+## Cómo Levantar el Entorno Localmente (Paso a Paso · Sprint 5)
 
-> **Estado actual (Sprint 4 — Módulo 4 `v4-middleware`):** Sistema ejecutable bajo modelo **Distribuido → Microservicios** con **7 contenedores autónomos** (`postgres-central`, `redis`, `central`, `tienda-1`, `tienda-2`, `gateway`, `portal-web`) sobre la red bridge `enviali-net`.
+> **Estado actual (Sprint 5 — Módulo 5 `v5-seguridad`):** Sistema ejecutable bajo modelo **Distribuido → Microservicios** con **7 contenedores autónomos** (`postgres-central`, `redis`, `central`, `tienda-1`, `tienda-2`, `gateway` con HTTPS/TLS, `portal-web`) sobre la red bridge `enviali-net`.
 
 ### Prerrequisitos
-- **Docker** y **Docker Compose** (plugin `docker compose`, probado en `Docker 29.1.3` / `29.9.2` + `Docker Compose 2.40.3` / `5.6.1`)
+- **Docker** y **Docker Compose** (plugin `docker compose`, probado en `Docker 29.9.2` + `Docker Compose 5.6.1`)
 - **Cloudflare Tunnel (`cloudflared`)** *(opcional, solo si se desea exponer nodos locales con HTTPS hacia Vercel Hobby durante una demo pública)*
 
 ### 1. Clonar, configurar variables y levantar los 7 contenedores
@@ -104,9 +104,9 @@ flowchart LR
 git clone https://github.com/MateoG-2004/enviali.git
 cd enviali
 
-# 2. Copiar variables de entorno (sin secretos productivos)
+# 2. Copiar variables de entorno (incluye GATEWAY_TLS_PORT=8443 y credenciales dev seed)
 cp .env.example .env
-# Nota: si el puerto 8080 u 8090 está ocupado en tu equipo, ajustá PORTAL_PORT / GATEWAY_PORT en .env
+# Nota: si el puerto 8080, 8090 u 8443 está ocupado en tu equipo, ajustá PORTAL_PORT / GATEWAY_PORT / GATEWAY_TLS_PORT
 
 # 3. Validar configuración, construir imágenes y levantar los nodos desde cero
 docker compose config --quiet
@@ -114,68 +114,65 @@ docker compose down -v && docker compose up --build -d
 docker compose ps
 ```
 
-### 2. Verificar los endpoints, OpenAPI y Service Registry (`HTTP 200`)
+### 2. Verificar HTTPS/TLS, contratos OpenAPI `0.5.0` y Service Registry
 
 | Servicio | Puerto local | Endpoints principales | Qué valida |
 |---|---|---|---|
-| **API Gateway (`gateway`)** | `8090` *(o `GATEWAY_PORT`)* | `/gateway/health`, `/docs`, `/openapi.json`, `/api/v1/registry`, `/tienda-1/*`, `/tienda-2/*` | Proxy inverso Nginx con resolución DNS dinámica y punto de entrada único |
-| **Central (`central`)** | `8000` | `/health/live`, `/health/ready`, `/health`, `POST /api/v1/cotizar`, `POST /api/v1/envios`, `PATCH /api/v1/envios/{code}/estado`, `/api/v1/registry` | OpenAPI `0.4.0`, PostgreSQL (`tarifas_count: 3`), OCC (`409`), Pub/Sub y Service Registry |
+| **API Gateway (`gateway`)** | `8443` (HTTPS) · `8090` (`301`) | `/gateway/health`, `/docs`, `/openapi.json`, `/api/v1/*`, `/tienda-1/*`, `/tienda-2/*` | TLS 1.2/1.3 con CA interna (`enviali-ca.crt`), HSTS y redirección `301` desde HTTP |
+| **Central (`central`)** | `8000` | `/health/live`, `/health/ready`, `/api/v1/auth/login`, `/api/v1/auth/me`, `/api/v1/auth/usuarios`, `/api/v1/envios/{code}/entregar` | JWT `HS256` + `bcrypt`, RBAC multi-tenant, doble check, OTP 4 dígitos y PostgreSQL |
 | **Redis (`redis`)** | Interno `6379` | Healthcheck `redis-cli ping` | Broker Pub/Sub (`enviali:eventos:envios`) + Service Registry (`enviali:registry:*`, TTL `15s`) |
-| **Tienda 1 (`tienda-1`)** | `8001` | `/health/live`, `/health/ready`, `/productos`, `POST /checkout`, `/ordenes`, `/replica/tracking/{code}` | SQLite aislado, discovery *client-side* (`redis_registry`), OpenAPI `0.4.0` y worker `redis.asyncio` |
-| **Tienda 2 (`tienda-2`)** | `8002` | `/health/live`, `/health/ready`, `/productos`, `POST /checkout`, `/ordenes`, `/replica/tracking/{code}` | SQLite aislado (`alimentos`), filtrado por `tienda_id` |
-| **Portal Web (`portal-web`)** | `8080` *(o `PORTAL_PORT`)* | `/`, `/partials/nodos`, `/partials/registry`, `/acciones/*`, `/partials/tracking`, `/health` | Monitor `3 / 3 UP` (`live + ready`), Service Registry Redis, links OpenAPI y flujo M3 |
+| **Tienda 1 / 2 (`tienda-1`, `tienda-2`)** | `8001` / `8002` | `/health/live`, `/health/ready`, `/checkout`, `/replica/tracking/{code}`, `/failover/status`, `/replica/reconciliar` | SQLite aislado, TLS CA real, cliente JWT automático y failover + reconciliación |
+| **Portal Web (`portal-web`)** | `8080` *(o `PORTAL_PORT`)* | `/`, `/acciones/login`, `/acciones/entregar`, `/partials/failover`, `/acciones/reconciliar`, `/partials/registry`, `/health` | UI cálida Light/Dark, segregación SSR por rol, cookie `HttpOnly` y degradación `HTTP 200` |
 
 ```bash
-curl -fsS http://localhost:8090/gateway/health
-curl -fsS http://localhost:8090/openapi.json | head -c 200
-curl -fsS http://localhost:8090/tienda-1/openapi.json | head -c 200
-curl -fsS http://localhost:8090/api/v1/registry
-curl -fsS http://localhost:8000/health/live && curl -fsS http://localhost:8000/health/ready
-curl -fsS http://localhost:8001/health/live && curl -fsS http://localhost:8001/health/ready
+# Extraer la CA pública del Gateway para verificar TLS sin desactivar validación
+docker compose cp gateway:/certs-public/enviali-ca.crt /tmp/enviali-ca.crt
+curl -sI http://localhost:8090/api/v1/registry                        # HTTP 301 -> https://...
+curl --cacert /tmp/enviali-ca.crt -fsS https://localhost:8443/gateway/health
+curl --cacert /tmp/enviali-ca.crt -fsS https://localhost:8443/api/v1/registry
+openssl s_client -connect localhost:8443 -tls1_1 </dev/null          # rechazado (solo TLS 1.2/1.3)
 ```
 
-### 3. Flujo M4 completo: Gateway, Discovery `redis_registry`, expiración TTL, `409` y autonomía
+### 3. Flujo M5 completo: JWT/RBAC, doble check, OTP/PIN y failover sin SPOF
 
-Desde `http://localhost:8080` *(o `PORTAL_PORT`)* y `http://localhost:8090/docs` podés inspeccionar contratos y probar el flujo completo:
+- **Cuentas dev seed configuradas en `.env.example`:** `admin@enviali.local` (`admin123`), `tienda1@enviali.local` (`tienda123`), `tienda2@enviali.local` (`tienda234`) y `chofer@enviali.local` (`chofer123`).
+- Desde `http://localhost:8080` *(o `PORTAL_PORT`)* o vía Gateway `https://localhost:8443`:
 
 ```bash
-# 1. Checkout vía API Gateway (Tienda 1 descubre a Central en Redis: discovery_source="redis_registry")
-curl -fsS -X POST http://localhost:8090/tienda-1/checkout \
+# 1. Autenticarse como TIENDA y CHOFER
+TOKEN_TIENDA=$(curl --cacert /tmp/enviali-ca.crt -fsS -X POST https://localhost:8443/api/v1/auth/login \
+  -H "Content-Type: application/json" -d '{"email":"tienda1@enviali.local","password":"tienda123"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+TOKEN_CHOFER=$(curl --cacert /tmp/enviali-ca.crt -fsS -X POST https://localhost:8443/api/v1/auth/login \
+  -H "Content-Type: application/json" -d '{"email":"chofer@enviali.local","password":"chofer123"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+
+# 2. Checkout vía Gateway (devuelve tracking_code y otp_pin de 4 dígitos)
+curl --cacert /tmp/enviali-ca.crt -fsS -X POST https://localhost:8443/tienda-1/checkout \
   -H "Content-Type: application/json" \
   -d '{"producto_sku":"IND-REM-001","cantidad":1,"zona_codigo":2,"comprador_email":"demo@enviali.test","direccion_destino":"Av. Colon 1200"}'
 
-# 2. Desde :8080, usar "Disparar colisión concurrente" sobre el tracking_code obtenido (200 OK + 409 Conflict)
-#    y confirmar réplica Pub/Sub vía Gateway + aislamiento entre tiendas:
-curl -fsS http://localhost:8090/tienda-1/replica/tracking/<TRACKING_CODE>
-curl -i -sS http://localhost:8090/tienda-2/replica/tracking/<TRACKING_CODE>   # HTTP 404
-
-# 3. Probar deregistro y expiración automática por TTL (15s) en Redis Registry
-docker compose kill -s SIGKILL tienda-2
-# Esperar >15s tras la caída abrupta -> GET /api/v1/registry/tienda-2 pasa a HTTP 404 automáticamente
-curl -i -sS http://localhost:8090/api/v1/registry/tienda-2
-docker compose start tienda-2
-
-# 4. Detener Central y confirmar que Gateway, Tienda 1 y Portal Web siguen operativos
+# 3. Probar RBAC + doble check + OTP (CREADO -> DESPACHADO_TIENDA -> EN_TRANSITO -> ENTREGADO)
+#    y simular caída abrupta de Central para validar failover SQLite y reconciliación:
 docker compose stop central
-curl -fsS http://localhost:8090/gateway/health
-curl -fsS http://localhost:8090/tienda-1/replica/tracking/<TRACKING_CODE>
-curl -fsS http://localhost:8080/partials/registry   # HTTP 200 (degradación limpia)
+curl --cacert /tmp/enviali-ca.crt -fsS https://localhost:8443/tienda-1/failover/status
+curl --cacert /tmp/enviali-ca.crt -fsS https://localhost:8443/tienda-1/replica/tracking/<TRACKING_CODE>
 docker compose start central
+curl --cacert /tmp/enviali-ca.crt -fsS -X POST https://localhost:8443/tienda-1/replica/reconciliar
 ```
 
-### 4. Ejecutar pruebas automatizadas (`pytest`, `27 passed`) y apagar limpiamente
+### 4. Ejecutar pruebas automatizadas (`pytest`, `44 passed`) y apagar limpiamente
 
 ```bash
-# Ejecutar todas las suites dentro de cada servicio (10 + 9 + 8 = 27 passed)
+# Ejecutar todas las suites dentro de cada servicio (13 + 14 + 17 = 44 passed)
 docker compose exec -T central python -m pytest -v
 docker compose exec -T tienda-1 python -m pytest -v
 docker compose exec -T portal-web python -m pytest -v
 
-# Reproducir pruebas específicas de contratos/registry y colisión concurrente (409)
-docker compose exec -T central python -m pytest -v tests/test_contratos_registry.py tests/test_concurrencia.py
-docker compose exec -T tienda-1 python -m pytest -v tests/test_contratos_discovery.py
+# Reproducir pruebas específicas de seguridad, autenticación y failover
+docker compose exec -T central python -m pytest -v tests/test_seguridad.py
+docker compose exec -T tienda-1 python -m pytest -v tests/test_auth_failover.py
 
-# Detener los contenedores conservando volúmenes locales (agregar -v para reiniciar BDs desde cero)
+# Limpiar certificado temporal y detener contenedores
+rm -f /tmp/enviali-ca.crt
 docker compose down
 ```
 
@@ -203,7 +200,9 @@ docker compose down
   - **Informe de comunicación, concurrencia y evidencias M3:** [`docs/entrega-3/informe-comunicacion.md`](docs/entrega-3/informe-comunicacion.md)
 - **Entrega 4 — Middleware y Descubrimiento de Servicios (Módulo 4):** [`docs/entrega-4/`](docs/entrega-4/)
   - **Informe de middleware, contratos OpenAPI y Service Registry M4:** [`docs/entrega-4/informe-middleware.md`](docs/entrega-4/informe-middleware.md)
-  - **Contratos OpenAPI 3.1 exportados:** [`contracts/`](contracts/) (`central-openapi.json` y `ecommerce-openapi.json`)
+  - **Contratos OpenAPI 3.1 exportados (`0.5.0`):** [`contracts/`](contracts/) (`central-openapi.json` y `ecommerce-openapi.json`)
+- **Entrega 5 — Seguridad, Confidencialidad y Failover (Módulo 5):** [`docs/entrega-5/`](docs/entrega-5/)
+  - **Informe de seguridad, análisis STRIDE y evidencia de recuperación ante fallos:** [`docs/entrega-5/informe-seguridad.md`](docs/entrega-5/informe-seguridad.md)
 - **Portal Web Público (Vercel Hobby):** https://enviali.vercel.app
 - **Tablero Scrum (GitHub Projects):** [Kanban/Scrum Enviali](https://github.com/users/MateoG-2004/projects/1)
 
