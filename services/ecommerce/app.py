@@ -1,8 +1,9 @@
-"""Servicio FastAPI parametrizable para nodos e-commerce (Módulos 2, 3, 4 y 5 Seguridad)."""
+"""Servicio FastAPI parametrizable para nodos e-commerce (Módulos 2–6: Circuit Breaker y Resiliencia)."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import logging
@@ -16,6 +17,7 @@ import uuid
 from fastapi import FastAPI, HTTPException
 import httpx
 from pydantic import BaseModel, Field
+import pybreaker
 import redis.asyncio as redis_async
 from redis.exceptions import RedisError
 from sqlalchemy import DateTime, Integer, Numeric, String, create_engine, func, select, text
@@ -24,13 +26,14 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 logger = logging.getLogger("enviali.ecommerce")
 
-SERVICE_VERSION = "0.5.0"
+SERVICE_VERSION = "0.6.0"
 
 OPENAPI_TAGS = [
     {"name": "Health", "description": "Sondas de liveness, readiness y metadata del nodo tienda."},
     {"name": "Catálogo", "description": "Consulta de productos almacenados en SQLite aislado."},
     {"name": "Checkout", "description": "Cotización y alta síncrona autenticada vía discovery contra Central."},
     {"name": "Tracking", "description": "Réplica local SQLite, reconciliación post-fallo y estado de failover."},
+    {"name": "Resiliencia", "description": "Circuit Breaker (pybreaker), reintentos y contingencia SQLite."},
 ]
 
 
@@ -258,6 +261,18 @@ class ReconciliacionResponse(BaseModel):
     reconciliado_at: str
 
 
+class CircuitBreakerStatusResponse(BaseModel):
+    """Estado actual del Circuit Breaker y parámetros de reintentos hacia Central."""
+
+    store_id: str
+    state: str
+    fail_counter: int
+    fail_max: int
+    reset_timeout_seconds: int
+    retry_max_attempts: int
+    opened_count: int
+
+
 class FailoverStatusResponse(BaseModel):
     """Estado operativo de contingencia y disponibilidad del Nodo Central."""
 
@@ -270,6 +285,22 @@ class FailoverStatusResponse(BaseModel):
     replicas_disponibles: int
     last_sync_at: str | None = None
     detail: str
+    circuit_breaker: CircuitBreakerStatusResponse | None = None
+
+
+class _CentralTransientError(Exception):
+    """Fallo transitorio HTTP 5xx o de red en invocación hacia Central."""
+
+
+class _BreakerMetricsListener(pybreaker.CircuitBreakerListener):
+    """Registra cuántas veces se abrió el Circuit Breaker."""
+
+    def __init__(self) -> None:
+        self.opened_count = 0
+
+    def state_change(self, cb: pybreaker.CircuitBreaker, old_state: object, new_state: object) -> None:
+        if getattr(new_state, "name", "") == pybreaker.STATE_OPEN:
+            self.opened_count += 1
 
 
 def build_tls_verify(ca_cert_path: str | None) -> ssl.SSLContext | bool:
@@ -298,6 +329,8 @@ class _CentralTokenProvider:
                 f"{base_url}/api/v1/auth/login",
                 json={"email": self.email, "password": self.password},
             )
+            if resp.status_code >= 500:
+                raise _CentralTransientError(f"Central respondió HTTP {resp.status_code} en login")
             if resp.status_code != 200:
                 raise HTTPException(
                     status_code=503,
@@ -469,6 +502,10 @@ def create_app(
     central_auth_password: str | None = None,
     tls_ca_cert: str | None = None,
     enable_startup_reconcile: bool | None = None,
+    cb_fail_max: int | None = None,
+    cb_reset_timeout: int | None = None,
+    retry_max_attempts: int | None = None,
+    retry_backoff_seconds: float | None = None,
 ) -> FastAPI:
     """Construye la aplicación FastAPI parametrizada para una tienda con SQLite aislado."""
     resolved_store_id = store_id or os.getenv("STORE_ID", "tienda-1")
@@ -511,6 +548,83 @@ def create_app(
     )
 
     token_provider = _CentralTokenProvider(resolved_auth_email, resolved_auth_password)
+    resolved_cb_fail_max = max(
+        int(cb_fail_max if cb_fail_max is not None else os.getenv("CB_FAIL_MAX", "3")),
+        1,
+    )
+    resolved_cb_reset_timeout = max(
+        int(cb_reset_timeout if cb_reset_timeout is not None else os.getenv("CB_RESET_TIMEOUT", "15")),
+        1,
+    )
+    resolved_retry_max = max(
+        int(retry_max_attempts if retry_max_attempts is not None else os.getenv("RETRY_MAX_ATTEMPTS", "2")),
+        0,
+    )
+    resolved_retry_backoff = max(
+        float(retry_backoff_seconds if retry_backoff_seconds is not None else 0.2),
+        0.0,
+    )
+    breaker_listener = _BreakerMetricsListener()
+    breaker = pybreaker.CircuitBreaker(
+        fail_max=resolved_cb_fail_max,
+        reset_timeout=resolved_cb_reset_timeout,
+        listeners=[breaker_listener],
+        name=f"central-{resolved_store_id}",
+    )
+
+    def _breaker_snapshot() -> dict[str, object]:
+        with breaker._lock:
+            state_name = str(breaker.current_state).replace("_", "-")
+            return {
+                "store_id": resolved_store_id,
+                "state": state_name,
+                "fail_counter": int(breaker.fail_counter),
+                "fail_max": int(breaker.fail_max),
+                "reset_timeout_seconds": int(breaker.reset_timeout),
+                "retry_max_attempts": resolved_retry_max,
+                "opened_count": breaker_listener.opened_count,
+            }
+
+    async def _run_with_resilience(op: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
+        with breaker._lock:
+            if breaker.state.name == pybreaker.STATE_OPEN:
+                opened_at = breaker._state_storage.opened_at
+                timeout = timedelta(seconds=breaker.reset_timeout)
+                if opened_at and datetime.now(timezone.utc) < opened_at + timeout:
+                    raise pybreaker.CircuitBreakerError("Circuit breaker abierto hacia Central")
+                breaker.half_open()
+
+        last_exc: Exception | None = None
+        last_resp: httpx.Response | None = None
+        for attempt in range(resolved_retry_max + 1):
+            try:
+                resp = await op()
+            except (httpx.HTTPError, _CentralTransientError) as exc:
+                last_exc = exc
+            else:
+                if resp.status_code < 500:
+                    with breaker._lock:
+                        breaker.state._handle_success()
+                    return resp
+                last_resp = resp
+                last_exc = _CentralTransientError(f"Central HTTP {resp.status_code}")
+
+            if attempt < resolved_retry_max and resolved_retry_backoff > 0:
+                await asyncio.sleep(resolved_retry_backoff * (2**attempt))
+
+        with breaker._lock:
+            try:
+                breaker.state._handle_error(
+                    last_exc or _CentralTransientError("Central unavailable"),
+                    reraise=False,
+                )
+            except pybreaker.CircuitBreakerError:
+                pass
+
+        if last_resp is not None:
+            return last_resp
+        assert last_exc is not None
+        raise last_exc
 
     db_url = "sqlite:///:memory:" if resolved_db_path == ":memory:" else f"sqlite:///{resolved_db_path}"
     engine = create_engine(
@@ -535,12 +649,14 @@ def create_app(
             registry_client=registry_client,
         )
         try:
-            resp = await _authorized_central_request(
-                client,
-                token_provider,
-                target_central_url,
-                "GET",
-                "/api/v1/envios",
+            resp = await _run_with_resilience(
+                lambda: _authorized_central_request(
+                    client,
+                    token_provider,
+                    target_central_url,
+                    "GET",
+                    "/api/v1/envios",
+                )
             )
             if resp.status_code != 200:
                 raise HTTPException(
@@ -548,7 +664,12 @@ def create_app(
                     detail=f"Central devolvió HTTP {resp.status_code} al reconciliar réplicas",
                 )
             envios = resp.json()
-        except httpx.HTTPError as exc:
+        except pybreaker.CircuitBreakerError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="circuit_breaker_open: Circuit Breaker abierto al reconciliar; fallback SQLite activo",
+            ) from exc
+        except (httpx.HTTPError, _CentralTransientError) as exc:
             raise HTTPException(
                 status_code=503,
                 detail=f"Nodo Central no disponible al reconciliar ({type(exc).__name__})",
@@ -760,6 +881,7 @@ def create_app(
     )
     application.state.engine = engine
     application.state.session_factory = session_factory
+    application.state.circuit_breaker = breaker
 
     @application.get("/health/live", response_model=HealthLiveResponse, tags=["Health"])
     def health_live() -> dict[str, str]:
@@ -884,15 +1006,17 @@ def create_app(
         orden_externa_id = f"{resolved_store_id}-{uuid.uuid4().hex[:8].upper()}"
 
         try:
-            cot_resp = await client.post(
-                f"{target_central_url}/api/v1/cotizar",
-                json={
-                    "largo_cm": largo,
-                    "ancho_cm": ancho,
-                    "alto_cm": alto,
-                    "peso_real_kg": peso_total,
-                    "zona_codigo": payload.zona_codigo,
-                },
+            cot_resp = await _run_with_resilience(
+                lambda: client.post(
+                    f"{target_central_url}/api/v1/cotizar",
+                    json={
+                        "largo_cm": largo,
+                        "ancho_cm": ancho,
+                        "alto_cm": alto,
+                        "peso_real_kg": peso_total,
+                        "zona_codigo": payload.zona_codigo,
+                    },
+                )
             )
             if cot_resp.status_code != 200:
                 raise HTTPException(
@@ -901,22 +1025,24 @@ def create_app(
                 )
             cotizacion = cot_resp.json()
 
-            env_resp = await _authorized_central_request(
-                client,
-                token_provider,
-                target_central_url,
-                "POST",
-                "/api/v1/envios",
-                json={
-                    "tienda_id": resolved_store_id,
-                    "orden_externa_id": orden_externa_id,
-                    "zona_codigo": payload.zona_codigo,
-                    "largo_cm": largo,
-                    "ancho_cm": ancho,
-                    "alto_cm": alto,
-                    "peso_real_kg": peso_total,
-                    "ultima_ubicacion": f"Depósito {resolved_store_name}",
-                },
+            env_resp = await _run_with_resilience(
+                lambda: _authorized_central_request(
+                    client,
+                    token_provider,
+                    target_central_url,
+                    "POST",
+                    "/api/v1/envios",
+                    json={
+                        "tienda_id": resolved_store_id,
+                        "orden_externa_id": orden_externa_id,
+                        "zona_codigo": payload.zona_codigo,
+                        "largo_cm": largo,
+                        "ancho_cm": ancho,
+                        "alto_cm": alto,
+                        "peso_real_kg": peso_total,
+                        "ultima_ubicacion": f"Depósito {resolved_store_name}",
+                    },
+                )
             )
             if env_resp.status_code != 201:
                 raise HTTPException(
@@ -924,7 +1050,12 @@ def create_app(
                     detail=f"Central devolvió HTTP {env_resp.status_code} al registrar envío",
                 )
             envio = env_resp.json()
-        except httpx.HTTPError as exc:
+        except pybreaker.CircuitBreakerError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="circuit_breaker_open: Circuit Breaker abierto hacia Central (fallback SQLite activo)",
+            ) from exc
+        except (httpx.HTTPError, _CentralTransientError) as exc:
             raise HTTPException(
                 status_code=503,
                 detail=f"Nodo Central no disponible durante checkout síncrono ({type(exc).__name__})",
@@ -1040,12 +1171,21 @@ def create_app(
         return await _reconciliar_desde_central(client)
 
     @application.get(
+        "/resiliencia/circuit-breaker",
+        response_model=CircuitBreakerStatusResponse,
+        tags=["Resiliencia"],
+    )
+    def estado_circuit_breaker() -> dict[str, object]:
+        """Expone el estado en tiempo real del Circuit Breaker (pybreaker) hacia Central."""
+        return _breaker_snapshot()
+
+    @application.get(
         "/failover/status",
         response_model=FailoverStatusResponse,
         tags=["Tracking"],
     )
     async def estado_failover() -> dict[str, object]:
-        """Informa la disponibilidad de Central y el modo de contingencia SQLite local."""
+        """Informa la disponibilidad de Central, Circuit Breaker y contingencia SQLite local."""
         with session_factory() as session:
             replicas_disponibles = session.scalar(select(func.count()).select_from(TrackingReplica)) or 0
             last_sync = session.scalar(select(func.max(TrackingReplica.sincronizado_at)))
@@ -1079,6 +1219,7 @@ def create_app(
             "replicas_disponibles": replicas_disponibles,
             "last_sync_at": last_sync.isoformat() if last_sync is not None else None,
             "detail": detail,
+            "circuit_breaker": _breaker_snapshot(),
         }
 
     return application
