@@ -1,4 +1,4 @@
-"""Portal Web Público de Enviali (Módulos 2–5 — FastAPI + Jinja2 + HTMX)."""
+"""Portal Web Público de Enviali (Módulos 2–6 — FastAPI + Jinja2 + HTMX)."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -21,7 +21,7 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 
 JWT_COOKIE_NAME = "enviali_token"
-SERVICE_VERSION = "0.5.0"
+SERVICE_VERSION = "0.6.0"
 
 STATE_LABELS: dict[str, str] = {
     "CREADO": "Creado",
@@ -374,6 +374,22 @@ async def _resolve_product_spec(client: httpx.AsyncClient, store_id: str, sku: s
     return None
 
 
+def _normalize_cb_state(raw: object) -> str:
+    val = str(raw or "").strip().lower().replace("_", "-")
+    if val in {"closed", "open", "half-open"}:
+        return val
+    if val == "halfopen":
+        return "half-open"
+    return "unavailable"
+
+
+def _safe_int(raw: object, default: int = 0) -> int:
+    try:
+        return int(raw) if raw is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
 async def _collect_failover_items(client: httpx.AsyncClient, store_id: str) -> list[dict[str, object]]:
     specs = [NODE_MAP[store_id]] if store_id in {"tienda-1", "tienda-2"} else list(STORE_SPECS)
 
@@ -384,6 +400,13 @@ async def _collect_failover_items(client: httpx.AsyncClient, store_id: str) -> l
             data = dict(res["data"])
             data["store_label"] = spec.label
             data["ok"] = True
+            raw_cb = data.get("circuit_breaker")
+            if isinstance(raw_cb, dict):
+                cb_norm = dict(raw_cb)
+                cb_norm["state"] = _normalize_cb_state(raw_cb.get("state"))
+                data["circuit_breaker"] = cb_norm
+            elif isinstance(raw_cb, str) and raw_cb.strip():
+                data["circuit_breaker"] = {"state": _normalize_cb_state(raw_cb)}
             return data
         return {
             "ok": False,
@@ -399,6 +422,96 @@ async def _collect_failover_items(client: httpx.AsyncClient, store_id: str) -> l
         }
 
     return list(await asyncio.gather(*(_one(s) for s in specs)))
+
+
+async def _collect_circuit_breakers(client: httpx.AsyncClient, store_id: str) -> list[dict[str, object]]:
+    specs = [NODE_MAP[store_id]] if store_id in {"tienda-1", "tienda-2"} else list(STORE_SPECS)
+    gw = _gateway_base_url()
+
+    async def _one(spec: NodeSpec) -> dict[str, object]:
+        target_url = (
+            f"{gw}/{spec.node_id}/resiliencia/circuit-breaker"
+            if gw
+            else f"{_node_url(spec)}/resiliencia/circuit-breaker"
+        )
+        res = await _fetch_json(client, target_url)
+        if res["ok"] and isinstance(res.get("data"), dict):
+            data = res["data"]
+            return {
+                "ok": True,
+                "status_code": 200,
+                "store_id": str(data.get("store_id") or spec.node_id),
+                "store_label": spec.label,
+                "state": _normalize_cb_state(data.get("state")),
+                "fail_counter": _safe_int(data.get("fail_counter"), 0),
+                "fail_max": _safe_int(data.get("fail_max"), 3),
+                "reset_timeout_seconds": _safe_int(data.get("reset_timeout_seconds"), 15),
+                "retry_max_attempts": _safe_int(data.get("retry_max_attempts"), 2),
+                "opened_count": _safe_int(data.get("opened_count"), 0),
+                "target_url": target_url,
+                "detail": None,
+            }
+        status_code = _safe_int(res.get("status_code"), 503)
+        detail = (
+            "Endpoint M6 pendiente en backend (HTTP 404)"
+            if status_code == 404
+            else f"No disponible ({res.get('detail', 'error')})"
+        )
+        return {
+            "ok": False,
+            "status_code": status_code,
+            "store_id": spec.node_id,
+            "store_label": spec.label,
+            "state": "unavailable",
+            "fail_counter": 0,
+            "fail_max": 3,
+            "reset_timeout_seconds": 15,
+            "retry_max_attempts": 2,
+            "opened_count": 0,
+            "target_url": target_url,
+            "detail": detail,
+        }
+
+    return list(await asyncio.gather(*(_one(s) for s in specs)))
+
+
+async def _fetch_cache_metrics(client: httpx.AsyncClient) -> dict[str, object]:
+    base_url = _gateway_base_url() or _node_url(NODE_MAP["central"])
+    target_url = f"{base_url}/api/v1/resiliencia/cache"
+    res = await _fetch_json(client, target_url)
+    if res["ok"] and isinstance(res.get("data"), dict):
+        data = res["data"]
+        try:
+            raw_ratio = float(data.get("hit_ratio", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            raw_ratio = 0.0
+        hit_ratio_pct = round(raw_ratio * 100.0, 1) if raw_ratio <= 1.0 else round(raw_ratio, 1)
+        hit_ratio_pct = max(0.0, min(100.0, hit_ratio_pct))
+        return {
+            "ok": True,
+            "status_code": 200,
+            "target_url": target_url,
+            "enabled": bool(data.get("enabled", False)),
+            "ttl_seconds": _safe_int(data.get("ttl_seconds"), 60),
+            "hits": _safe_int(data.get("hits"), 0),
+            "misses": _safe_int(data.get("misses"), 0),
+            "invalidations": _safe_int(data.get("invalidations"), 0),
+            "hit_ratio_pct": hit_ratio_pct,
+            "instance_id": str(data.get("instance_id") or "-"),
+            "detail": None,
+        }
+    status_code = _safe_int(res.get("status_code"), 503)
+    detail = (
+        "Endpoint M6 pendiente en Central (HTTP 404)"
+        if status_code == 404
+        else str(res.get("detail", "No disponible"))
+    )
+    return {
+        "ok": False,
+        "status_code": status_code,
+        "target_url": target_url,
+        "detail": detail,
+    }
 
 
 def _build_timeline(central_res: dict[str, object], replica_res: dict[str, object]) -> list[dict[str, object]]:
@@ -573,12 +686,18 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
         base_url = _gateway_base_url() or _node_url(NODE_MAP["central"])
         target_url = f"{base_url}/api/v1/registry"
         registry_res = await _run_with_client(request, lambda client: _fetch_json(client, target_url))
+        raw_data = registry_res.get("data", {})
+        services = raw_data.get("services", []) if isinstance(raw_data, dict) else []
+        central_instances = [s for s in services if isinstance(s, dict) and s.get("service") == "central"]
+        central_count = len(central_instances)
         context = {
             "ok": registry_res["ok"],
             "target_url": target_url,
             "status_code": registry_res["status_code"],
             "detail": registry_res.get("detail"),
-            "data": registry_res.get("data", {}),
+            "data": raw_data,
+            "central_count": central_count,
+            "scaled_central": central_count > 1,
         }
         return templates.TemplateResponse(request, "_registry.html", context)
 
@@ -955,6 +1074,28 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
     ) -> HTMLResponse:
         items = await _run_with_client(request, lambda client: _collect_failover_items(client, store_id.strip()))
         return templates.TemplateResponse(request, "_failover.html", {"items": items, "store_id": store_id})
+
+    @application.get("/partials/circuit-breaker", response_class=HTMLResponse)
+    async def partials_circuit_breaker(
+        request: Request,
+        store_id: str = Query("all"),
+    ) -> HTMLResponse:
+        clean_store = store_id.strip()
+        items = await _run_with_client(request, lambda client: _collect_circuit_breakers(client, clean_store))
+        return templates.TemplateResponse(
+            request,
+            "_circuit_breaker.html",
+            {
+                "items": items,
+                "store_id": clean_store,
+                "single_store": clean_store in {"tienda-1", "tienda-2"},
+            },
+        )
+
+    @application.get("/partials/cache", response_class=HTMLResponse)
+    async def partials_cache(request: Request) -> HTMLResponse:
+        context = await _run_with_client(request, _fetch_cache_metrics)
+        return templates.TemplateResponse(request, "_cache.html", context)
 
     @application.post("/acciones/reconciliar", response_class=HTMLResponse)
     async def accion_reconciliar(

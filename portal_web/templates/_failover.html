@@ -16,6 +16,12 @@
       <li><span class="kv-k">Discovery</span><span class="kv-v mono">{{ item.discovery_source }}</span></li>
       <li><span class="kv-k">Réplicas SQLite</span><span class="kv-v mono">{{ item.replicas_disponibles }}</span></li>
       <li><span class="kv-k">Última sync</span><span class="kv-v mono">{{ item.last_sync_at[:19] ~ " UTC" if item.last_sync_at else "-" }}</span></li>
+      {% if item.circuit_breaker %}
+      <li>
+        <span class="kv-k">Circuit Breaker</span>
+        <span class="kv-v mono">{{ item.circuit_breaker.state | upper }}{% if item.circuit_breaker.fail_counter is defined and item.circuit_breaker.fail_max is defined %} ({{ item.circuit_breaker.fail_counter }}/{{ item.circuit_breaker.fail_max }}){% endif %}</span>
+      </li>
+      {% endif %}
     </ul>
     <div style="font-size: 12.5px; color: var(--fg-muted);">{{ item.detail }}</div>
   </div>

@@ -74,7 +74,16 @@ def _bearer_user(request: httpx.Request) -> dict[str, object] | None:
     return TOKENS_TO_USERS.get(token)
 
 
-def _mock_client(central_up: bool = True, tienda2_failover: bool = False) -> httpx.AsyncClient:
+def _mock_client(
+    central_up: bool = True,
+    tienda2_failover: bool = False,
+    cb_state_t1: str = "closed",
+    cb_state_t2: str = "open",
+    cache_enabled: bool = True,
+    cache_404: bool = False,
+    cb_404: bool = False,
+    central_replicas: int = 1,
+) -> httpx.AsyncClient:
     patch_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -267,7 +276,55 @@ def _mock_client(central_up: bool = True, tienda2_failover: bool = False) -> htt
                     },
                 )
 
+            if request.url.path == "/api/v1/resiliencia/cache":
+                if cache_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "enabled": cache_enabled,
+                        "ttl_seconds": 60,
+                        "hits": 18,
+                        "misses": 6,
+                        "hit_ratio": 0.75,
+                        "invalidations": 2,
+                        "instance_id": "central-ctr",
+                    },
+                )
+
             if request.url.path == "/api/v1/registry":
+                if central_replicas > 1:
+                    services = [
+                        {
+                            "service": "central",
+                            "instance_id": f"central-r{i}",
+                            "url": "https://gateway",
+                            "gateway_path": "/api/v1",
+                            "status": "ready",
+                            "ttl_seconds": 13,
+                            "version": "0.6.0",
+                        }
+                        for i in range(1, central_replicas + 1)
+                    ]
+                    services.append(
+                        {
+                            "service": "tienda-1",
+                            "instance_id": "tienda1-ctr",
+                            "url": "http://tienda-1:8000",
+                            "gateway_path": "/tienda-1",
+                            "status": "ready",
+                            "ttl_seconds": 14,
+                            "version": "0.6.0",
+                        }
+                    )
+                    return httpx.Response(
+                        200,
+                        json={
+                            "source": "redis_registry",
+                            "total": len(services),
+                            "services": services,
+                        },
+                    )
                 return httpx.Response(
                     200,
                     json={
@@ -297,7 +354,86 @@ def _mock_client(central_up: bool = True, tienda2_failover: bool = False) -> htt
                 )
 
         if url.startswith("http://gateway"):
+            if request.url.path == "/api/v1/resiliencia/cache":
+                if not central_up:
+                    return httpx.Response(503, json={"detail": "Central unavailable"})
+                if cache_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "enabled": cache_enabled,
+                        "ttl_seconds": 60,
+                        "hits": 18,
+                        "misses": 6,
+                        "hit_ratio": 0.75,
+                        "invalidations": 2,
+                        "instance_id": "gw-central",
+                    },
+                )
+            if request.url.path == "/tienda-1/resiliencia/circuit-breaker":
+                if cb_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "store_id": "tienda-1",
+                        "state": cb_state_t1,
+                        "fail_counter": 0 if cb_state_t1 == "closed" else 2,
+                        "fail_max": 3,
+                        "reset_timeout_seconds": 15,
+                        "retry_max_attempts": 2,
+                        "opened_count": 0 if cb_state_t1 == "closed" else 1,
+                    },
+                )
+            if request.url.path == "/tienda-2/resiliencia/circuit-breaker":
+                if cb_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "store_id": "tienda-2",
+                        "state": cb_state_t2,
+                        "fail_counter": 0 if cb_state_t2 == "closed" else 3,
+                        "fail_max": 3,
+                        "reset_timeout_seconds": 15,
+                        "retry_max_attempts": 2,
+                        "opened_count": 0 if cb_state_t2 == "closed" else 1,
+                    },
+                )
             if request.url.path == "/api/v1/registry":
+                if central_replicas > 1:
+                    services = [
+                        {
+                            "service": "central",
+                            "instance_id": f"central-r{i}",
+                            "url": "https://gateway",
+                            "gateway_path": "/api/v1",
+                            "status": "ready",
+                            "ttl_seconds": 15,
+                            "version": "0.6.0",
+                        }
+                        for i in range(1, central_replicas + 1)
+                    ]
+                    services.append(
+                        {
+                            "service": "tienda-1",
+                            "instance_id": "tienda1-ctr",
+                            "url": "http://tienda-1:8000",
+                            "gateway_path": "/tienda-1",
+                            "status": "ready",
+                            "ttl_seconds": 14,
+                            "version": "0.6.0",
+                        }
+                    )
+                    return httpx.Response(
+                        200,
+                        json={
+                            "source": "redis_registry",
+                            "total": len(services),
+                            "services": services,
+                        },
+                    )
                 return httpx.Response(
                     200,
                     json={
@@ -383,6 +519,26 @@ def _mock_client(central_up: bool = True, tienda2_failover: bool = False) -> htt
                         "replicas_disponibles": 4,
                         "last_sync_at": "2026-11-30T20:10:00",
                         "detail": "Central operativo" if central_up else "Operando con SQLite local",
+                        "circuit_breaker": {
+                            "state": cb_state_t1,
+                            "fail_counter": 0 if cb_state_t1 == "closed" else 2,
+                            "fail_max": 3,
+                        },
+                    },
+                )
+            if request.url.path == "/resiliencia/circuit-breaker":
+                if cb_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "store_id": "tienda-1",
+                        "state": cb_state_t1,
+                        "fail_counter": 0 if cb_state_t1 == "closed" else 2,
+                        "fail_max": 3,
+                        "reset_timeout_seconds": 15,
+                        "retry_max_attempts": 2,
+                        "opened_count": 0 if cb_state_t1 == "closed" else 1,
                     },
                 )
             if request.url.path == "/replica/reconciliar" and request.method == "POST":
@@ -410,6 +566,26 @@ def _mock_client(central_up: bool = True, tienda2_failover: bool = False) -> htt
                         "replicas_disponibles": 3,
                         "last_sync_at": "2026-11-30T20:11:00",
                         "detail": "Central operativo" if mode == "normal" else "Lectura en réplica local",
+                        "circuit_breaker": {
+                            "state": cb_state_t2,
+                            "fail_counter": 0 if cb_state_t2 == "closed" else 3,
+                            "fail_max": 3,
+                        },
+                    },
+                )
+            if request.url.path == "/resiliencia/circuit-breaker":
+                if cb_404:
+                    return httpx.Response(404, json={"detail": "Not Found"})
+                return httpx.Response(
+                    200,
+                    json={
+                        "store_id": "tienda-2",
+                        "state": cb_state_t2,
+                        "fail_counter": 0 if cb_state_t2 == "closed" else 3,
+                        "fail_max": 3,
+                        "reset_timeout_seconds": 15,
+                        "retry_max_attempts": 2,
+                        "opened_count": 0 if cb_state_t2 == "closed" else 1,
                     },
                 )
             if request.url.path == "/replica/reconciliar" and request.method == "POST":
@@ -824,6 +1000,8 @@ def test_degradacion_total_vercel_hobby_todos_los_nodos_caidos(monkeypatch) -> N
         nodos = client.get("/partials/nodos")
         registry = client.get("/partials/registry")
         failover = client.get("/partials/failover?store_id=all")
+        cache = client.get("/partials/cache")
+        breaker = client.get("/partials/circuit-breaker?store_id=all")
         tracking = client.get("/partials/tracking?tracking_code=ENV-ABC12345&store_id=tienda-1")
         login = client.post("/acciones/login", data={"email": "admin@enviali.local", "password": "admin123"})
         css = client.get("/static/css/tokens.css")
@@ -834,6 +1012,131 @@ def test_degradacion_total_vercel_hobby_todos_los_nodos_caidos(monkeypatch) -> N
     assert nodos.status_code == 200 and "Nodos operativos: 0 / 3" in nodos.text
     assert registry.status_code == 200 and "Degradado" in registry.text
     assert failover.status_code == 200 and "unavailable" in failover.text
+    assert cache.status_code == 200 and "Degradado" in cache.text
+    assert breaker.status_code == 200 and "No disponible" in breaker.text
     assert tracking.status_code == 200 and "DOWN / No disponible" in tracking.text
     assert login.status_code == 200 and "HTTP 503" in login.text
     assert css.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Tests M6: Caché Redis, Circuit Breaker, Multi-réplica y Segregación UI
+# ---------------------------------------------------------------------------
+
+
+def test_partials_cache_metricas_y_degradacion_200(monkeypatch) -> None:
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    app_ok = create_app(http_client=_mock_client(central_up=True, cache_enabled=True))
+    with TestClient(app_ok) as client:
+        resp = client.get("/partials/cache")
+    assert resp.status_code == 200
+    assert "Proxy de Caché Redis (Central)" in resp.text
+    assert "Activa · TTL 60 s" in resp.text
+    assert "75.0%" in resp.text
+    assert "18 / 6" in resp.text
+    assert "central-ctr" in resp.text
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    app_gw = create_app(http_client=_mock_client(central_up=True))
+    with TestClient(app_gw) as client_gw:
+        resp_gw = client_gw.get("/partials/cache")
+    assert resp_gw.status_code == 200
+    assert "http://gateway/api/v1/resiliencia/cache" in resp_gw.text
+    assert "gw-central" in resp_gw.text
+
+    app_404 = create_app(http_client=_mock_client(central_up=True, cache_404=True))
+    with TestClient(app_404) as client_404:
+        resp_404 = client_404.get("/partials/cache")
+    assert resp_404.status_code == 200
+    assert "Degradado" in resp_404.text
+    assert "HTTP 404" in resp_404.text
+
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    app_down = create_app(http_client=_mock_client(central_up=False))
+    with TestClient(app_down) as client_down:
+        resp_down = client_down.get("/partials/cache")
+    assert resp_down.status_code == 200
+    assert "Degradado" in resp_down.text
+
+
+def test_partials_circuit_breaker_estados_y_degradacion_200(monkeypatch) -> None:
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    app = create_app(
+        http_client=_mock_client(central_up=True, cb_state_t1="closed", cb_state_t2="open")
+    )
+    with TestClient(app) as client:
+        all_resp = client.get("/partials/circuit-breaker?store_id=all")
+        assert all_resp.status_code == 200
+        assert "Circuit Breaker · Tienda 1" in all_resp.text
+        assert "CLOSED" in all_resp.text
+        assert "Circuit Breaker · Tienda 2" in all_resp.text
+        assert "OPEN" in all_resp.text
+
+        single_resp = client.get("/partials/circuit-breaker?store_id=tienda-1")
+        assert single_resp.status_code == 200
+        assert "Tienda 1" in single_resp.text
+        assert "Tienda 2" not in single_resp.text
+
+    app_half = create_app(
+        http_client=_mock_client(central_up=True, cb_state_t1="half_open", cb_state_t2="closed")
+    )
+    with TestClient(app_half) as client_half:
+        half_resp = client_half.get("/partials/circuit-breaker?store_id=tienda-1")
+        assert half_resp.status_code == 200
+        assert "HALF-OPEN" in half_resp.text
+
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    app_gw = create_app(http_client=_mock_client(central_up=True, cb_404=True))
+    with TestClient(app_gw) as client_gw:
+        resp_404 = client_gw.get("/partials/circuit-breaker?store_id=all")
+    assert resp_404.status_code == 200
+    assert "HTTP 404" in resp_404.text
+    assert "Endpoint M6 pendiente en backend" in resp_404.text
+
+
+def test_partials_registry_multi_replica_central_escalado(monkeypatch) -> None:
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    app = create_app(http_client=_mock_client(central_up=True, central_replicas=3))
+    with TestClient(app) as client:
+        resp = client.get("/partials/registry")
+    assert resp.status_code == 200
+    assert "Central escalado · 3 réplicas activas" in resp.text
+    assert "central-r1" in resp.text
+    assert "central-r2" in resp.text
+    assert "central-r3" in resp.text
+
+
+def test_segregacion_ui_m6_por_rol_y_failover_resumen() -> None:
+    app = create_app(http_client=_mock_client(central_up=True, cb_state_t1="closed"))
+
+    with TestClient(app) as pub:
+        r_pub = pub.get("/")
+        assert 'id="admin-cb-slot"' not in r_pub.text
+        assert 'id="admin-cache-slot"' not in r_pub.text
+        assert 'id="store-cb-slot"' not in r_pub.text
+
+    with TestClient(app) as chofer:
+        chofer.post("/acciones/login", data={"email": "chofer@enviali.local", "password": "chofer123"})
+        r_chofer = chofer.get("/")
+        assert 'id="admin-cb-slot"' not in r_chofer.text
+        assert 'id="store-cb-slot"' not in r_chofer.text
+
+    with TestClient(app) as tienda:
+        tienda.post("/acciones/login", data={"email": "tienda1@enviali.local", "password": "tienda123"})
+        r_tienda = tienda.get("/")
+        assert 'id="store-cb-slot"' in r_tienda.text
+        assert "/partials/circuit-breaker?store_id=tienda-1" in r_tienda.text
+        assert 'id="admin-cache-slot"' not in r_tienda.text
+
+        failover = tienda.get("/partials/failover?store_id=tienda-1")
+        assert failover.status_code == 200
+        assert "Circuit Breaker" in failover.text
+        assert "CLOSED (0/3)" in failover.text
+
+    with TestClient(app) as admin:
+        admin.post("/acciones/login", data={"email": "admin@enviali.local", "password": "admin123"})
+        r_admin = admin.get("/")
+        assert 'id="admin-cb-slot"' in r_admin.text
+        assert 'id="admin-cache-slot"' in r_admin.text
+        assert "/partials/circuit-breaker?store_id=all" in r_admin.text
+        assert "/partials/cache" in r_admin.text

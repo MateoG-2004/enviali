@@ -8,7 +8,15 @@
       {% endif %}
       <p class="section-desc">Origen consultado: <code class="mono">{{ target_url }}</code></p>
     </div>
-    <span style="font-size: 12.5px; color: var(--fg-faint);">M6: Circuit Breaker · Caché Redis · --scale central=3</span>
+    {% if ok and scaled_central %}
+    <span class="status-text status-text--ok">Central escalado · {{ central_count }} réplicas activas</span>
+    {% elif ok and central_count == 1 %}
+    <span style="font-size: 12.5px; color: var(--fg-muted);">Central · 1 instancia activa</span>
+    {% elif ok %}
+    <span class="status-text status-text--warn"><span class="anomaly-dot"></span>Sin instancias activas de Central</span>
+    {% else %}
+    <span style="font-size: 12.5px; color: var(--fg-faint);">Resiliencia y escalado horizontal</span>
+    {% endif %}
   </div>
 
   {% if ok and data.services %}

@@ -364,6 +364,16 @@
               {% endwith %}
             </div>
 
+            <div
+              id="store-cb-slot"
+              hx-get="/partials/circuit-breaker?store_id={{ tienda_id }}"
+              hx-trigger="enviali:tab-shown, enviali:failover-changed from:body"
+              hx-swap="innerHTML"
+              data-lazy-load
+            >
+              <div class="skeleton-bar" style="height: 44px;"></div>
+            </div>
+
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border);">
               <span style="font-size: 13px; color: var(--fg-muted);">Sincroniza los estados desde Central hacia la base local SQLite.</span>
               <button
@@ -579,7 +589,7 @@
         <div class="stack-md">
           <div>
             <h1 class="page-title">Infraestructura y resiliencia</h1>
-            <p class="page-sub">Failover SQLite, sondas de disponibilidad, Service Registry con TTL en Redis y control de concurrencia optimista.</p>
+            <p class="page-sub">Failover SQLite, Circuit Breaker, Caché Redis, sondas de disponibilidad, Service Registry multi-réplica y concurrencia optimista.</p>
           </div>
 
           <div class="surface-card">
@@ -623,6 +633,51 @@
                 <div class="skeleton-bar" style="height: 36px;"></div>
               </div>
               <div id="admin-reconcile-out"></div>
+            </div>
+
+            <div class="surface-section stack-sm">
+              <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div>
+                  <h2 class="section-title">Patrones de resiliencia y caché (M6)</h2>
+                  <p class="section-desc">Circuit Breaker por tienda y métricas del Proxy de Caché Redis en Central.</p>
+                </div>
+                <div style="display: flex; align-items: center; gap: 14px;">
+                  <button
+                    type="button"
+                    class="quiet-link"
+                    hx-get="/partials/circuit-breaker?store_id=all"
+                    hx-target="#admin-cb-slot"
+                    hx-swap="innerHTML"
+                  >Refrescar breakers</button>
+                  <button
+                    type="button"
+                    class="quiet-link"
+                    hx-get="/partials/cache"
+                    hx-target="#admin-cache-slot"
+                    hx-swap="innerHTML"
+                  >Refrescar caché</button>
+                </div>
+              </div>
+
+              <div
+                id="admin-cb-slot"
+                hx-get="/partials/circuit-breaker?store_id=all"
+                hx-trigger="enviali:tab-shown"
+                hx-swap="innerHTML"
+                data-lazy-load
+              >
+                <div class="skeleton-bar" style="height: 76px;"></div>
+              </div>
+
+              <div
+                id="admin-cache-slot"
+                hx-get="/partials/cache"
+                hx-trigger="enviali:tab-shown"
+                hx-swap="innerHTML"
+                data-lazy-load
+              >
+                <div class="skeleton-bar" style="height: 76px;"></div>
+              </div>
             </div>
 
             <div class="surface-section stack-sm">
