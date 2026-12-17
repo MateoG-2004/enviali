@@ -31,8 +31,8 @@
   --sem-err-soft: rgba(158, 42, 43, 0.08);
 
   --map-surface: #EFECE4;
-  --map-route: #171716;
-  --map-route-muted: rgba(23, 23, 22, 0.28);
+  --map-route: #0EA5E9;
+  --map-route-muted: rgba(14, 165, 233, 0.35);
   --map-privacy-fill: rgba(22, 101, 52, 0.14);
   --map-privacy-stroke: rgba(22, 101, 52, 0.55);
 
@@ -69,8 +69,8 @@
   --sem-err-soft: rgba(232, 139, 132, 0.11);
 
   --map-surface: #181816;
-  --map-route: #F2F1EC;
-  --map-route-muted: rgba(242, 241, 236, 0.30);
+  --map-route: #38BDF8;
+  --map-route-muted: rgba(56, 189, 248, 0.38);
   --map-privacy-fill: rgba(110, 231, 183, 0.14);
   --map-privacy-stroke: rgba(110, 231, 183, 0.55);
 

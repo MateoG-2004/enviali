@@ -379,8 +379,8 @@
 
     function renderWaypoints(waypoints, mode, meta) {
       clearRouteLayers();
-      var routeColor = readCssVar('--map-route', '#171716');
-      var mutedColor = readCssVar('--map-route-muted', 'rgba(23,23,22,0.3)');
+      var routeColor = readCssVar('--map-route', '#0EA5E9');
+      var mutedColor = readCssVar('--map-route-muted', 'rgba(14,165,233,0.35)');
       var privFill = readCssVar('--map-privacy-fill', 'rgba(22,101,52,0.12)');
       var privStroke = readCssVar('--map-privacy-stroke', 'rgba(22,101,52,0.45)');
 
@@ -391,15 +391,15 @@
 
         state.layers.baseLine = L.polyline(pts, {
           color: mutedColor,
-          weight: 3,
-          dashArray: '5 6',
-          opacity: 0.9,
+          weight: 3.5,
+          dashArray: '6 6',
+          opacity: 0.95,
         }).addTo(map);
 
         state.layers.doneLine = L.polyline([pts[0]], {
           color: routeColor,
-          weight: 3.5,
-          opacity: 0.95,
+          weight: 4,
+          opacity: 1,
         }).addTo(map);
 
         if (mode === 'approx') {
@@ -610,8 +610,12 @@
   var observer = new MutationObserver(function (mutations) {
     mutations.forEach(function (m) {
       if (m.attributeName === 'data-theme') {
+        var routeColor = readCssVar('--map-route', '#0EA5E9');
+        var mutedColor = readCssVar('--map-route-muted', 'rgba(14,165,233,0.35)');
         instances.forEach(function (state) {
           if (state.tileLayer) state.tileLayer.redraw();
+          if (state.layers.baseLine) state.layers.baseLine.setStyle({ color: mutedColor });
+          if (state.layers.doneLine) state.layers.doneLine.setStyle({ color: routeColor });
         });
       }
     });
