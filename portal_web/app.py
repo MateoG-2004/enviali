@@ -234,42 +234,64 @@ def _build_map_context(
 
     if role == "PUBLIC":
         digest = hashlib.sha256(f"pub:{tracking_code}".encode("utf-8")).digest()
-        offset_lat = ((digest[3] / 255.0) - 0.5) * 0.011
-        offset_lng = ((digest[4] / 255.0) - 0.5) * 0.011
-        if estado_norm == "CREADO":
-            anchor = origin
-        elif estado_norm == "DESPACHADO_TIENDA":
-            anchor = {
-                "lat": (float(origin["lat"]) + float(depot["lat"])) / 2.0,
-                "lng": (float(origin["lng"]) + float(depot["lng"])) / 2.0,
-            }
-        elif estado_norm == "EN_TRANSITO":
-            anchor = {
-                "lat": float(depot["lat"]) * 0.45 + float(dest["lat"]) * 0.55,
-                "lng": float(depot["lng"]) * 0.45 + float(dest["lng"]) * 0.55,
-            }
-        else:
-            anchor = dest
 
-        approx_center = {
-            "lat": round(float(anchor["lat"]) + offset_lat, 4),
-            "lng": round(float(anchor["lng"]) + offset_lng, 4),
+        def _jitter(idx: int, scale: float) -> tuple[float, float]:
+            b1 = digest[(idx * 2) % len(digest)]
+            b2 = digest[(idx * 2 + 1) % len(digest)]
+            return (((b1 / 255.0) - 0.5) * scale, ((b2 / 255.0) - 0.5) * scale)
+
+        o_dlat, o_dlng = _jitter(1, 0.011)
+        d_dlat, d_dlng = _jitter(2, 0.015)
+        origin_approx = {
+            "lat": round(float(origin["lat"]) + o_dlat, 4),
+            "lng": round(float(origin["lng"]) + o_dlng, 4),
+            "label": "Zona de origen aproximada",
         }
-        corridor = [
-            [round(float(origin["lat"]), 3), round(float(origin["lng"]), 3)],
-            [round(float(depot["lat"]), 3), round(float(depot["lng"]), 3)],
-            [approx_center["lat"], approx_center["lng"]],
+        destination_approx = {
+            "lat": round(float(dest["lat"]) + d_dlat, 4),
+            "lng": round(float(dest["lng"]) + d_dlng, 4),
+            "label": "Zona de destino aproximada",
+        }
+
+        raw_anchors = [
+            (origin_approx["lat"], origin_approx["lng"]),
+            (
+                float(origin["lat"]) * 0.5 + float(depot["lat"]) * 0.5,
+                float(origin["lng"]) * 0.5 + float(depot["lng"]) * 0.5,
+            ),
+            (float(depot["lat"]), float(depot["lng"])),
+            (
+                float(depot["lat"]) * 0.45 + float(dest["lat"]) * 0.55,
+                float(depot["lng"]) * 0.45 + float(dest["lng"]) * 0.55,
+            ),
+            (destination_approx["lat"], destination_approx["lng"]),
         ]
+        checkpoints: list[list[float]] = []
+        for idx, (alat, alng) in enumerate(raw_anchors):
+            if idx in (0, 4):
+                checkpoints.append([round(alat, 4), round(alng, 4)])
+            else:
+                jlat, jlng = _jitter(idx + 3, 0.012)
+                checkpoints.append([round(alat + jlat, 4), round(alng + jlng, 4)])
+
+        cp_by_estado = {
+            "CREADO": 0,
+            "DESPACHADO_TIENDA": 1,
+            "EN_TRANSITO": 3,
+            "ENTREGADO": 4,
+        }
         return {
             "mode": "approx",
             "tracking_code": tracking_code,
             "estado": estado_norm,
             "estado_label": STATE_LABELS.get(estado_norm, estado_norm),
             "progress": progress,
-            "center": approx_center,
+            "origin_approx": origin_approx,
+            "destination_approx": destination_approx,
+            "checkpoints": checkpoints,
+            "current_checkpoint": cp_by_estado.get(estado_norm, 0),
             "radius_m": 1800,
-            "corridor": corridor,
-            "privacy_note": "Ubicación aproximada · Privacidad activa",
+            "privacy_note": "Ubicación aproximada por checkpoints · Privacidad activa",
         }
 
     return {

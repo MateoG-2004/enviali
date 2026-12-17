@@ -1,9 +1,6 @@
 (function () {
-  var TILE_URLS = {
-    light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-    dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-  };
-  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; CARTO';
+  var OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
   var routeCache = new Map();
   var instances = new Map();
 
@@ -188,15 +185,14 @@
 
     var L = window.L;
     var map = L.map(canvas, {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: true,
       scrollWheelZoom: false,
-    });
+    }).setView([-34.6037, -58.3816], 12);
+    L.control.zoom({ position: 'topright' }).addTo(map);
 
-    var theme = currentTheme();
-    var tileLayer = L.tileLayer(TILE_URLS[theme], {
+    var tileLayer = L.tileLayer(OSM_TILE_URL, {
       attribution: TILE_ATTR,
-      subdomains: 'abcd',
       maxZoom: 19,
     }).addTo(map);
 
@@ -208,9 +204,13 @@
       totalKm: 0,
       baseProgress: Number(config.progress || 18),
       simProgress: Number(config.progress || 18),
+      checkpointIdx: Number(config.current_checkpoint || 0),
+      baseCheckpointIdx: Number(config.current_checkpoint || 0),
+      checkpoints: Array.isArray(config.checkpoints) ? config.checkpoints : [],
       playing: false,
       speed: 2,
       rafId: null,
+      checkpointTimer: null,
       lastTs: 0,
       activeStopCode: config.stops && config.stops[0] ? config.stops[0].tracking_code : null,
       layers: {
@@ -239,6 +239,37 @@
       state.layers.markers = [];
     }
 
+    function approxStageLabel(idx, total) {
+      if (idx <= 0) return 'Creado';
+      if (idx === 1) return 'Despachado';
+      if (idx < total - 1) return 'En tránsito';
+      return 'Entregado';
+    }
+
+    function jitteredPoint(pt) {
+      var jLat = (Math.random() - 0.5) * 0.007;
+      var jLng = (Math.random() - 0.5) * 0.007;
+      return [pt[0] + jLat, pt[1] + jLng];
+    }
+
+    function applyCheckpoint(idx) {
+      var total = state.checkpoints.length;
+      if (!total) return;
+      var clamped = Math.max(0, Math.min(total - 1, idx));
+      state.checkpointIdx = clamped;
+      var pct = total > 1 ? Math.round((clamped / (total - 1)) * 100) : 0;
+      state.simProgress = pct;
+      if (scrubber) scrubber.value = String(pct);
+
+      var pos = jitteredPoint(state.checkpoints[clamped]);
+      if (state.layers.vehicle) state.layers.vehicle.setLatLng(pos);
+      if (state.layers.privacyCircle) state.layers.privacyCircle.setLatLng(pos);
+      if (telemetryEl) {
+        telemetryEl.textContent =
+          'Checkpoint ' + (clamped + 1) + '/' + total + ' · Zona aproximada · ' + approxStageLabel(clamped, total);
+      }
+    }
+
     function updateTelemetry(pct) {
       if (!telemetryEl) return;
       var remainingKm = Math.max(0, state.totalKm * (1 - pct / 100));
@@ -249,6 +280,15 @@
     }
 
     function applyProgress(pct) {
+      if (config.mode === 'approx') {
+        var total = state.checkpoints.length;
+        if (total > 1) {
+          var targetIdx = Math.round((Math.max(0, Math.min(100, pct)) / 100) * (total - 1));
+          applyCheckpoint(targetIdx);
+        }
+        return;
+      }
+
       state.simProgress = Math.max(0, Math.min(100, pct));
       if (scrubber) scrubber.value = String(Math.round(state.simProgress));
 
@@ -261,9 +301,6 @@
           var donePts = state.routePoints.slice(0, res.splitIdx).concat([res.pos]);
           state.layers.doneLine.setLatLngs(donePts);
         }
-        if (state.layers.privacyCircle && config.mode === 'approx') {
-          state.layers.privacyCircle.setLatLng(res.pos);
-        }
       }
       updateTelemetry(state.simProgress);
     }
@@ -273,6 +310,10 @@
       if (state.rafId) {
         cancelAnimationFrame(state.rafId);
         state.rafId = null;
+      }
+      if (state.checkpointTimer) {
+        clearInterval(state.checkpointTimer);
+        state.checkpointTimer = null;
       }
       if (playBtn) {
         playBtn.setAttribute('aria-pressed', 'false');
@@ -298,7 +339,34 @@
       state.rafId = requestAnimationFrame(tick);
     }
 
+    function startCheckpointInterval() {
+      if (state.checkpointTimer) clearInterval(state.checkpointTimer);
+      var intervalMs = Math.max(550, Math.round(2400 / state.speed));
+      state.checkpointTimer = setInterval(function () {
+        if (!state.playing) return;
+        var nextIdx = state.checkpointIdx + 1;
+        if (nextIdx >= state.checkpoints.length) {
+          stopPlay();
+          return;
+        }
+        applyCheckpoint(nextIdx);
+      }, intervalMs);
+    }
+
     function startPlay() {
+      if (config.mode === 'approx') {
+        if (state.checkpointIdx >= state.checkpoints.length - 1) {
+          applyCheckpoint(0);
+        }
+        state.playing = true;
+        if (playBtn) {
+          playBtn.setAttribute('aria-pressed', 'true');
+          playBtn.textContent = 'Pausar';
+        }
+        startCheckpointInterval();
+        return;
+      }
+
       if (state.simProgress >= 100) state.simProgress = 0;
       state.playing = true;
       state.lastTs = 0;
@@ -364,17 +432,53 @@
       });
     }
 
+    function renderPublicCheckpoints() {
+      clearRouteLayers();
+      var privFill = readCssVar('--map-privacy-fill', 'rgba(22,101,52,0.14)');
+      var privStroke = readCssVar('--map-privacy-stroke', 'rgba(22,101,52,0.55)');
+      var o = config.origin_approx;
+      var d = config.destination_approx;
+
+      var mOrigin = L.marker([o.lat, o.lng], { icon: createPinIcon(o.label, 'origin') })
+        .bindPopup('<strong>Partida aproximada</strong><br>' + o.label)
+        .addTo(map);
+      var mDest = L.marker([d.lat, d.lng], { icon: createPinIcon(d.label, 'dest') })
+        .bindPopup('<strong>Llegada aproximada</strong><br>' + d.label)
+        .addTo(map);
+      state.layers.markers.push(mOrigin, mDest);
+
+      var initPt = state.checkpoints[state.baseCheckpointIdx] || [o.lat, o.lng];
+      var initPos = jitteredPoint(initPt);
+      state.layers.privacyCircle = L.circle(initPos, {
+        radius: Number(config.radius_m || 1800),
+        color: privStroke,
+        weight: 1.5,
+        fillColor: privFill,
+        fillOpacity: 0.45,
+      }).addTo(map);
+      state.layers.vehicle = L.marker(initPos, { icon: createVehicleIcon(), zIndexOffset: 200 }).addTo(map);
+
+      applyCheckpoint(state.baseCheckpointIdx);
+
+      var fitPts = [[o.lat, o.lng], [d.lat, d.lng]].concat(state.checkpoints);
+      var bounds = L.latLngBounds(fitPts);
+      var fitOptions = { padding: [30, 30], maxZoom: 13 };
+      function syncPublicView() {
+        if (!instances.has(container)) return;
+        map.invalidateSize(false);
+        if (canvas.clientHeight > 0 && canvas.clientWidth > 0) {
+          map.fitBounds(bounds, fitOptions);
+        }
+      }
+      syncPublicView();
+      setTimeout(syncPublicView, 260);
+    }
+
     function loadCurrentMode(stopCode) {
       stopPlay();
       if (config.mode === 'approx') {
-        var corridor = Array.isArray(config.corridor) && config.corridor.length >= 2
-          ? config.corridor
-          : [
-              [-34.588, -58.43],
-              [config.center.lat, config.center.lng],
-            ];
-        state.baseProgress = Number(config.progress || 18);
-        renderWaypoints(corridor, 'approx', null);
+        state.baseCheckpointIdx = Number(config.current_checkpoint || 0);
+        renderPublicCheckpoints();
         return;
       }
 
@@ -433,14 +537,28 @@
     if (resetBtn) {
       resetBtn.addEventListener('click', function () {
         stopPlay();
-        applyProgress(state.baseProgress);
+        if (config.mode === 'approx') {
+          applyCheckpoint(state.baseCheckpointIdx);
+        } else {
+          applyProgress(state.baseProgress);
+        }
       });
     }
 
     if (scrubber) {
       scrubber.addEventListener('input', function () {
         stopPlay();
-        applyProgress(Number(scrubber.value || 0));
+        if (config.mode === 'approx') {
+          var total = state.checkpoints.length;
+          if (total > 1) {
+            var idx = Math.round((Number(scrubber.value || 0) / 100) * (total - 1));
+            if (idx !== state.checkpointIdx) {
+              applyCheckpoint(idx);
+            }
+          }
+        } else {
+          applyProgress(Number(scrubber.value || 0));
+        }
       });
     }
 
@@ -453,6 +571,9 @@
           b.classList.toggle('is-active', active);
           b.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
+        if (config.mode === 'approx' && state.playing) {
+          startCheckpointInterval();
+        }
       });
     });
 
@@ -465,6 +586,7 @@
     instances.forEach(function (state, container) {
       if (scope === document || scope.contains(container)) {
         if (state.rafId) cancelAnimationFrame(state.rafId);
+        if (state.checkpointTimer) clearInterval(state.checkpointTimer);
         try { state.map.remove(); } catch (_e) {}
         instances.delete(container);
       }
@@ -488,9 +610,8 @@
   var observer = new MutationObserver(function (mutations) {
     mutations.forEach(function (m) {
       if (m.attributeName === 'data-theme') {
-        var next = currentTheme();
         instances.forEach(function (state) {
-          if (state.tileLayer) state.tileLayer.setUrl(TILE_URLS[next]);
+          if (state.tileLayer) state.tileLayer.redraw();
         });
       }
     });
