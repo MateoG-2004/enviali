@@ -1,9 +1,6 @@
 (function () {
-  var TILE_URLS = {
-    light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-    dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-  };
-  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; CARTO';
+  var OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  var TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
   var routeCache = new Map();
   var instances = new Map();
 
@@ -188,15 +185,14 @@
 
     var L = window.L;
     var map = L.map(canvas, {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: true,
       scrollWheelZoom: false,
-    });
+    }).setView([-34.6037, -58.3816], 12);
+    L.control.zoom({ position: 'topright' }).addTo(map);
 
-    var theme = currentTheme();
-    var tileLayer = L.tileLayer(TILE_URLS[theme], {
+    var tileLayer = L.tileLayer(OSM_TILE_URL, {
       attribution: TILE_ATTR,
-      subdomains: 'abcd',
       maxZoom: 19,
     }).addTo(map);
 
@@ -356,11 +352,16 @@
         applyProgress(state.baseProgress);
 
         var bounds = L.latLngBounds(pts);
-        if (state.layers.privacyCircle) {
-          bounds.extend(state.layers.privacyCircle.getBounds());
+        var fitOptions = { padding: [28, 28], maxZoom: mode === 'approx' ? 13 : 14 };
+        function syncView() {
+          if (!instances.has(container)) return;
+          map.invalidateSize(false);
+          if (canvas.clientHeight > 0 && canvas.clientWidth > 0) {
+            map.fitBounds(bounds, fitOptions);
+          }
         }
-        map.fitBounds(bounds, { padding: [28, 28], maxZoom: mode === 'approx' ? 13 : 14 });
-        setTimeout(function () { map.invalidateSize(); }, 80);
+        syncView();
+        setTimeout(syncView, 260);
       });
     }
 
@@ -488,9 +489,8 @@
   var observer = new MutationObserver(function (mutations) {
     mutations.forEach(function (m) {
       if (m.attributeName === 'data-theme') {
-        var next = currentTheme();
         instances.forEach(function (state) {
-          if (state.tileLayer) state.tileLayer.setUrl(TILE_URLS[next]);
+          if (state.tileLayer) state.tileLayer.redraw();
         });
       }
     });
