@@ -15,7 +15,7 @@
       </div>
       <div class="shipment-row-route">{{ item.store_label }} · {{ item.ultima_ubicacion }}</div>
       <div class="progress-hairline">
-        <div class="progress-hairline-fill {% if item.estado == 'ENTREGADO' %}is-done{% endif %}" style="width: {{ item.progress }}%;"></div>
+        <div class="progress-hairline-fill {% if item.estado == 'ENTREGADO' %}is-done{% endif %}" style="--progress: {{ (item.progress / 100) | round(2) }};"></div>
       </div>
       <div class="shipment-row-meta">
         <span>{{ item.peso_facturable_kg }} kg</span>

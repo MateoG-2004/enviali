@@ -25,7 +25,7 @@
   </div>
 
   <div class="progress-hairline">
-    <div class="progress-hairline-fill {% if hit_ratio_pct > 0 %}is-done{% endif %}" style="width: {{ hit_ratio_pct }}%;"></div>
+    <div class="progress-hairline-fill {% if hit_ratio_pct > 0 %}is-done{% endif %}" style="--progress: {{ (hit_ratio_pct / 100) | round(3) }};"></div>
   </div>
 
   <ul class="kv-list" style="padding-top: 4px;">

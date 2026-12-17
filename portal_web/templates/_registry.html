@@ -2,7 +2,7 @@
   <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;">
     <div>
       {% if ok %}
-      <h2 class="section-title">Service Registry (Redis TTL) · {{ data.total }} instancias activas</h2>
+      <h2 class="section-title">Service Registry (Redis TTL) · {{ data.total }} {{ data.total | plural_es("instancia activa", "instancias activas") }}</h2>
       {% else %}
       <h2 class="section-title">Service Registry no disponible (HTTP {{ status_code }})</h2>
       {% endif %}
@@ -20,6 +20,7 @@
   </div>
 
   {% if ok and data.services %}
+  <div class="table-scroll">
   <table class="hairline-table">
     <thead>
       <tr>
@@ -52,6 +53,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% elif ok %}
   <p class="section-desc">Sin instancias registradas actualmente en Redis (esperando próximo heartbeat).</p>
   {% else %}
