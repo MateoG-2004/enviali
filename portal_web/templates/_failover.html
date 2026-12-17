@@ -1,7 +1,7 @@
 <div class="compare-cols partial-fade" style="padding-top: 0;">
   {% for item in items %}
   <div class="compare-box">
-    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+    <div class="compare-box-head">
       <strong style="font-size: 13.5px; color: var(--fg);">{{ item.store_label }}</strong>
       {% if item.mode == "normal" %}
       <span class="status-text status-text--ok">normal</span>

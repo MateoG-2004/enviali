@@ -50,10 +50,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/layout.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <script src="https://unpkg.com/htmx.org@2.0.3" defer></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+  <script src="/static/js/enviali-map.js" defer></script>
   <script src="/static/js/portal.js" defer></script>
 </head>
 <body>
@@ -77,6 +80,7 @@
             type="button"
             class="top-nav-btn {% if t.id == default_tab %}is-active{% endif %}"
             data-tab="{{ t.id }}"
+            {% if t.id == default_tab %}aria-current="page"{% endif %}
           >{{ t.label }}</button>
           {% endfor %}
           <span class="nav-indicator" aria-hidden="true"></span>
@@ -409,6 +413,8 @@
           <div class="seg-tabs" role="tablist" aria-label="Etapa de entrega">
             <button
               type="button"
+              role="tab"
+              aria-selected="true"
               class="seg-tab is-active"
               data-filter-input="driver-estado-input"
               data-filter-val="DESPACHADO_TIENDA"
@@ -418,6 +424,8 @@
             >Por retirar</button>
             <button
               type="button"
+              role="tab"
+              aria-selected="false"
               class="seg-tab"
               data-filter-input="driver-estado-input"
               data-filter-val="EN_TRANSITO"
@@ -501,6 +509,8 @@
             <div class="seg-tabs" role="tablist" aria-label="Filtrar por tienda">
               <button
                 type="button"
+                role="tab"
+                aria-selected="true"
                 class="seg-tab is-active"
                 data-filter-input="admin-store-filter"
                 data-filter-val="ALL"
@@ -511,6 +521,8 @@
               >Todas</button>
               <button
                 type="button"
+                role="tab"
+                aria-selected="false"
                 class="seg-tab"
                 data-filter-input="admin-store-filter"
                 data-filter-val="tienda-1"
@@ -521,6 +533,8 @@
               >Tienda 1</button>
               <button
                 type="button"
+                role="tab"
+                aria-selected="false"
                 class="seg-tab"
                 data-filter-input="admin-store-filter"
                 data-filter-val="tienda-2"
@@ -587,9 +601,15 @@
 
       <section class="view-pane" data-role-panel="admin-infra" hidden>
         <div class="stack-md">
-          <div>
-            <h1 class="page-title">Infraestructura y resiliencia</h1>
-            <p class="page-sub">Failover SQLite, Circuit Breaker, Caché Redis, sondas de disponibilidad, Service Registry multi-réplica y concurrencia optimista.</p>
+          <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <h1 class="page-title">Infraestructura y resiliencia</h1>
+              <p class="page-sub">Failover SQLite, Circuit Breaker, Caché Redis, sondas de disponibilidad, Service Registry multi-réplica y concurrencia optimista.</p>
+            </div>
+            <button type="button" class="live-poll-toggle" id="infra-autopoll-toggle" aria-pressed="false">
+              <span class="live-poll-dot" aria-hidden="true"></span>
+              <span>Auto-actualizar (5s)</span>
+            </button>
           </div>
 
           <div class="surface-card">
@@ -813,24 +833,26 @@
           <div class="grid-2">
             <div class="surface-card stack-sm">
               <h2 class="section-title">Cuentas iniciales</h2>
-              <table class="hairline-table">
-                <thead>
-                  <tr>
-                    <th>Email</th>
-                    <th>Rol</th>
-                    <th>Tienda</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for u in seed_users %}
-                  <tr>
-                    <td data-label="Email" class="mono">{{ u.email }}</td>
-                    <td data-label="Rol"><strong>{{ u.rol }}</strong></td>
-                    <td data-label="Tienda" class="mono">{{ u.tienda_id }}</td>
-                  </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
+              <div class="table-scroll">
+                <table class="hairline-table">
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Rol</th>
+                      <th>Tienda</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for u in seed_users %}
+                    <tr>
+                      <td data-label="Email" class="mono">{{ u.email }}</td>
+                      <td data-label="Rol"><strong>{{ u.rol }}</strong></td>
+                      <td data-label="Tienda" class="mono">{{ u.tienda_id }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <form
@@ -894,6 +916,7 @@
       type="button"
       class="mobile-tab-btn {% if t.id == default_tab %}is-active{% endif %}"
       data-tab="{{ t.id }}"
+      {% if t.id == default_tab %}aria-current="page"{% endif %}
     >
       {{ nav_icon(t.icon) }}
       <span>{{ t.label }}</span>

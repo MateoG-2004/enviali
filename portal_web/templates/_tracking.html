@@ -4,14 +4,27 @@
       <div class="detail-code">{{ tracking_code }}</div>
       <div class="detail-sub">{{ store_label }} · Trazabilidad Central y Réplica Local</div>
     </div>
-    {% if central_res.ok %}
-    <span class="status-text status-text--ok">{{ central_res.data.estado }} · v{{ central_res.data.version }}</span>
-    {% elif replica_res.ok %}
-    <span class="status-text status-text--warn"><span class="anomaly-dot"></span>{{ replica_res.data.estado_actual }} · v{{ replica_res.data.version_central }} (SQLite)</span>
-    {% else %}
-    <span class="status-text status-text--err"><span class="anomaly-dot"></span>Sin datos</span>
-    {% endif %}
+    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+      <button type="button" class="quiet-link" data-copy-text="{{ tracking_code }}" style="min-height: 36px; font-size: 13px;">
+        Copiar código
+      </button>
+      {% if central_res.ok %}
+      <span class="status-text status-text--ok">{{ central_res.data.estado }} · v{{ central_res.data.version }}</span>
+      {% elif replica_res.ok %}
+      <span class="status-text status-text--warn"><span class="anomaly-dot"></span>{{ replica_res.data.estado_actual }} · v{{ replica_res.data.version_central }} (SQLite)</span>
+      {% else %}
+      <span class="status-text status-text--err"><span class="anomaly-dot"></span>Sin datos</span>
+      {% endif %}
+    </div>
   </div>
+
+  {% if map_config_json %}
+    {% set map_json = map_config_json %}
+    {% set map_privacy_badge = "Ubicación aproximada · Privacidad activa" if map_role == "PUBLIC" else "" %}
+    {% set map_aria_label = "Mapa de seguimiento del envío" %}
+    {% set map_driver_header = false %}
+    {% include "_map_card.html" %}
+  {% endif %}
 
   {% if timeline %}
   <div class="timeline-grid">
@@ -26,7 +39,7 @@
 
   <div class="compare-cols">
     <div class="compare-box">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+      <div class="compare-box-head">
         <strong style="font-size: 13.5px; color: var(--fg);">Nodo Central (PostgreSQL)</strong>
         {% if central_res.ok %}
         <span class="status-text status-text--ok">UP · 200 OK</span>
@@ -46,7 +59,7 @@
     </div>
 
     <div class="compare-box">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+      <div class="compare-box-head">
         <strong style="font-size: 13.5px; color: var(--fg);">Réplica Local {{ store_label }} (SQLite)</strong>
         {% if replica_res.ok %}
         <span class="status-text status-text--ok">UP · 200 OK ({{ replica_res.data.source }})</span>

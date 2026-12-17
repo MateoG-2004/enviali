@@ -1,5 +1,6 @@
 """Tests de integración SSR, roles RBAC y flujos M2–M5 para portal_web."""
 
+import html
 import json
 from pathlib import Path
 import sys
@@ -1140,3 +1141,70 @@ def test_segregacion_ui_m6_por_rol_y_failover_resumen() -> None:
         assert 'id="admin-cache-slot"' in r_admin.text
         assert "/partials/circuit-breaker?store_id=all" in r_admin.text
         assert "/partials/cache" in r_admin.text
+
+
+def test_mapa_privacidad_public_vs_exacto_tienda_admin() -> None:
+    app = create_app(http_client=_mock_client(central_up=True))
+
+    with TestClient(app) as pub:
+        r_pub = pub.get("/partials/tracking?tracking_code=ENV-ABC12345&store_id=tienda-1")
+        assert r_pub.status_code == 200
+        pub_html = html.unescape(r_pub.text)
+        assert "data-enviali-map" in pub_html
+        assert '"mode": "approx"' in pub_html
+        assert "Ubicación aproximada · Privacidad activa" in pub_html
+        assert "exact_destination" not in pub_html
+        assert '"destination"' not in pub_html
+
+    with TestClient(app) as tienda:
+        tienda.post("/acciones/login", data={"email": "tienda1@enviali.local", "password": "tienda123"})
+        r_tienda = tienda.get("/partials/envio-detalle?tracking_code=ENV-ABC12345&store_id=tienda-1")
+        assert r_tienda.status_code == 200
+        tienda_html = html.unescape(r_tienda.text)
+        assert "data-enviali-map" in tienda_html
+        assert '"mode": "exact"' in tienda_html
+        assert '"origin"' in tienda_html
+        assert '"depot"' in tienda_html
+        assert '"destination"' in tienda_html
+
+    with TestClient(app) as admin:
+        admin.post("/acciones/login", data={"email": "admin@enviali.local", "password": "admin123"})
+        r_admin = admin.get("/partials/envio-detalle?tracking_code=ENV-ABC12345&store_id=tienda-1")
+        assert r_admin.status_code == 200
+        assert '"mode": "exact"' in html.unescape(r_admin.text)
+
+
+def test_mapa_ruta_chofer_en_entregas() -> None:
+    app = create_app(http_client=_mock_client(central_up=True))
+    with TestClient(app) as chofer:
+        chofer.post("/acciones/login", data={"email": "chofer@enviali.local", "password": "chofer123"})
+        resp = chofer.get("/partials/chofer-entregas?estado=EN_TRANSITO")
+        assert resp.status_code == 200
+        body = html.unescape(resp.text)
+        assert "data-enviali-map" in body
+        assert '"mode": "driver"' in body
+        assert "ENV-ROUTE002" in body
+        assert 'data-driver-focus="ENV-ROUTE002"' in body
+
+
+def test_static_enviali_map_js_y_resiliencia_ui(monkeypatch) -> None:
+    monkeypatch.delenv("GATEWAY_URL", raising=False)
+    app = create_app(http_client=_mock_client(central_up=True))
+
+    with TestClient(app) as pub:
+        assert pub.get("/static/js/enviali-map.js").status_code == 200
+        assert 'id="infra-autopoll-toggle"' not in pub.get("/").text
+        assert "table-scroll" in pub.get("/partials/nodos").text
+        assert "table-scroll" in pub.get("/partials/registry").text
+
+    with TestClient(app) as tienda:
+        tienda.post("/acciones/login", data={"email": "tienda1@enviali.local", "password": "tienda123"})
+        assert 'id="infra-autopoll-toggle"' not in tienda.get("/").text
+
+    with TestClient(app) as chofer:
+        chofer.post("/acciones/login", data={"email": "chofer@enviali.local", "password": "chofer123"})
+        assert 'id="infra-autopoll-toggle"' not in chofer.get("/").text
+
+    with TestClient(app) as admin:
+        admin.post("/acciones/login", data={"email": "admin@enviali.local", "password": "admin123"})
+        assert 'id="infra-autopoll-toggle"' in admin.get("/").text

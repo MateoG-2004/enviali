@@ -25,7 +25,8 @@
           {% endfor %}
         </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 14px;">
+      <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+        <button type="button" class="quiet-link" data-copy-text="{{ data.otp_pin }}">Copiar PIN</button>
         <button type="button" class="quiet-link" data-copy-text="{{ data.tracking_code }}">Copiar código</button>
         <button type="button" class="quiet-link" data-switch-tab="store-shipments">Ver en Mis envíos</button>
       </div>

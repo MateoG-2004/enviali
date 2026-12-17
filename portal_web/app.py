@@ -4,6 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -36,6 +38,33 @@ STATE_PROGRESS: dict[str, int] = {
     "ENTREGADO": 100,
 }
 STEP_ORDER: tuple[str, ...] = ("CREADO", "DESPACHADO_TIENDA", "EN_TRANSITO", "ENTREGADO")
+
+STORE_COORDS: dict[str, dict[str, object]] = {
+    "tienda-1": {"lat": -34.5885, "lng": -58.4304, "label": "Tienda 1 · Palermo, CABA"},
+    "tienda-2": {"lat": -34.5614, "lng": -58.4565, "label": "Tienda 2 · Belgrano, CABA"},
+}
+DEPOT_COORDS: dict[str, object] = {
+    "lat": -34.6352,
+    "lng": -58.3958,
+    "label": "Depósito Central Enviali · Parque Patricios",
+}
+ZONE_DESTINATIONS: dict[int, tuple[dict[str, object], ...]] = {
+    1: (
+        {"lat": -34.6037, "lng": -58.3816, "label": "Microcentro, CABA"},
+        {"lat": -34.6158, "lng": -58.4333, "label": "Caballito, CABA"},
+        {"lat": -34.5446, "lng": -58.4894, "label": "Vicente López, GBA"},
+    ),
+    2: (
+        {"lat": -34.9205, "lng": -57.9536, "label": "La Plata, Buenos Aires"},
+        {"lat": -34.4587, "lng": -58.9142, "label": "Pilar, Buenos Aires"},
+        {"lat": -32.9442, "lng": -60.6505, "label": "Rosario, Santa Fe"},
+    ),
+    3: (
+        {"lat": -31.4201, "lng": -64.1888, "label": "Córdoba Capital"},
+        {"lat": -31.6107, "lng": -60.6973, "label": "Santa Fe Capital"},
+        {"lat": -32.8895, "lng": -68.8458, "label": "Mendoza Capital"},
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -169,6 +198,119 @@ def _enrich_envio(item: dict[str, object]) -> dict[str, object]:
     return enriched
 
 
+def _plural_es(count: object, singular: str, plural: str) -> str:
+    n = _safe_int(count, 0)
+    return singular if n == 1 else plural
+
+
+def _pick_destination(tracking_code: str, zona_codigo: int, ultima_ubicacion: str) -> dict[str, object]:
+    zona = zona_codigo if zona_codigo in ZONE_DESTINATIONS else 2
+    anchors = ZONE_DESTINATIONS[zona]
+    digest = hashlib.sha256(tracking_code.encode("utf-8")).digest()
+    base = anchors[digest[0] % len(anchors)]
+    lat_jitter = ((digest[1] / 255.0) - 0.5) * 0.014
+    lng_jitter = ((digest[2] / 255.0) - 0.5) * 0.014
+    label = ultima_ubicacion.strip() if ultima_ubicacion.strip() else str(base["label"])
+    return {
+        "lat": round(float(base["lat"]) + lat_jitter, 5),
+        "lng": round(float(base["lng"]) + lng_jitter, 5),
+        "label": label,
+    }
+
+
+def _build_map_context(
+    tracking_code: str,
+    store_id: str,
+    estado: str,
+    zona_codigo: int,
+    ultima_ubicacion: str,
+    role: str,
+) -> dict[str, object]:
+    origin = dict(STORE_COORDS.get(store_id, STORE_COORDS["tienda-1"]))
+    depot = dict(DEPOT_COORDS)
+    dest = _pick_destination(tracking_code, zona_codigo, ultima_ubicacion)
+    estado_norm = estado if estado in STATE_PROGRESS else "CREADO"
+    progress = STATE_PROGRESS.get(estado_norm, 18)
+
+    if role == "PUBLIC":
+        digest = hashlib.sha256(f"pub:{tracking_code}".encode("utf-8")).digest()
+        offset_lat = ((digest[3] / 255.0) - 0.5) * 0.011
+        offset_lng = ((digest[4] / 255.0) - 0.5) * 0.011
+        if estado_norm == "CREADO":
+            anchor = origin
+        elif estado_norm == "DESPACHADO_TIENDA":
+            anchor = {
+                "lat": (float(origin["lat"]) + float(depot["lat"])) / 2.0,
+                "lng": (float(origin["lng"]) + float(depot["lng"])) / 2.0,
+            }
+        elif estado_norm == "EN_TRANSITO":
+            anchor = {
+                "lat": float(depot["lat"]) * 0.45 + float(dest["lat"]) * 0.55,
+                "lng": float(depot["lng"]) * 0.45 + float(dest["lng"]) * 0.55,
+            }
+        else:
+            anchor = dest
+
+        approx_center = {
+            "lat": round(float(anchor["lat"]) + offset_lat, 4),
+            "lng": round(float(anchor["lng"]) + offset_lng, 4),
+        }
+        corridor = [
+            [round(float(origin["lat"]), 3), round(float(origin["lng"]), 3)],
+            [round(float(depot["lat"]), 3), round(float(depot["lng"]), 3)],
+            [approx_center["lat"], approx_center["lng"]],
+        ]
+        return {
+            "mode": "approx",
+            "tracking_code": tracking_code,
+            "estado": estado_norm,
+            "estado_label": STATE_LABELS.get(estado_norm, estado_norm),
+            "progress": progress,
+            "center": approx_center,
+            "radius_m": 1800,
+            "corridor": corridor,
+            "privacy_note": "Ubicación aproximada · Privacidad activa",
+        }
+
+    return {
+        "mode": "exact",
+        "tracking_code": tracking_code,
+        "estado": estado_norm,
+        "estado_label": STATE_LABELS.get(estado_norm, estado_norm),
+        "progress": progress,
+        "origin": origin,
+        "depot": depot,
+        "destination": dest,
+        "ultima_ubicacion": ultima_ubicacion or str(dest["label"]),
+    }
+
+
+def _build_driver_map_context(envios: list[dict[str, object]], estado: str) -> dict[str, object]:
+    stops: list[dict[str, object]] = []
+    for item in envios:
+        code = str(item.get("tracking_code", ""))
+        store_id = str(item.get("tienda_id", "tienda-1"))
+        zona = _safe_int(item.get("zona_codigo"), 2)
+        ubic = str(item.get("ultima_ubicacion", ""))
+        origin = dict(STORE_COORDS.get(store_id, STORE_COORDS["tienda-1"]))
+        dest = _pick_destination(code, zona, ubic)
+        stops.append({
+            "tracking_code": code,
+            "store_label": str(item.get("store_label", store_id)),
+            "ultima_ubicacion": ubic,
+            "zona_codigo": zona,
+            "origin": origin,
+            "destination": dest,
+            "progress": _safe_int(item.get("progress"), 45),
+        })
+    return {
+        "mode": "driver",
+        "stage": estado,
+        "depot": dict(DEPOT_COORDS),
+        "stops": stops,
+    }
+
+
 def _role_context(user: dict[str, object] | None) -> dict[str, object]:
     if not user:
         return {
@@ -258,7 +400,8 @@ async def check_node(client: httpx.AsyncClient, spec: NodeSpec) -> dict[str, obj
             return _down_result(spec, url, latency_ms, "Respuesta no saludable")
 
         count = payload.get(spec.count_field)
-        records = f"{count} {spec.count_unit}" if count is not None else "-"
+        unit = _plural_es(count, spec.count_unit.rstrip("s"), spec.count_unit)
+        records = f"{count} {unit}" if count is not None else "-"
         return {
             "node_id": spec.node_id,
             "label": spec.label,
@@ -553,6 +696,7 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
     """Construye la aplicación FastAPI SSR del Portal Web Público."""
     timeout_s = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "2.0"))
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.filters["plural_es"] = _plural_es
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI):
@@ -991,16 +1135,40 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
 
             timeline = _build_timeline(central_res, replica_res)
             role_ctx = _role_context(current_user)
+            enriched = _enrich_envio(envio_data) if envio_data else None
+            map_config_json: str | None = None
+            if enriched:
+                map_ctx = _build_map_context(
+                    tracking_code=code,
+                    store_id=resolved_spec.node_id,
+                    estado=str(enriched.get("estado", "CREADO")),
+                    zona_codigo=_safe_int(enriched.get("zona_codigo"), 2),
+                    ultima_ubicacion=str(enriched.get("ultima_ubicacion", "")),
+                    role=str(role_ctx["role"]),
+                )
+                map_config_json = json.dumps(map_ctx, ensure_ascii=False)
+            elif replica_res["ok"] and isinstance(replica_res.get("data"), dict):
+                rdata = replica_res["data"]
+                map_ctx = _build_map_context(
+                    tracking_code=code,
+                    store_id=resolved_spec.node_id,
+                    estado=str(rdata.get("estado_actual", "CREADO")),
+                    zona_codigo=2,
+                    ultima_ubicacion=str(rdata.get("ultima_ubicacion", "")),
+                    role=str(role_ctx["role"]),
+                )
+                map_config_json = json.dumps(map_ctx, ensure_ascii=False)
             return {
                 "tracking_code": code,
                 "store_id": resolved_spec.node_id,
                 "store_label": resolved_spec.label,
                 "central_res": central_res,
                 "replica_res": replica_res,
-                "envio": _enrich_envio(envio_data) if envio_data else None,
+                "envio": enriched,
                 "timeline": timeline,
                 "role": role_ctx["role"],
                 "current_user": current_user,
+                "map_config_json": map_config_json,
             }
 
         context = await _run_with_client(request, _load)
@@ -1034,10 +1202,17 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
             for e in res["data"]
             if isinstance(e, dict) and str(e.get("estado", "")) == target_estado
         ]
+        driver_map_json = json.dumps(_build_driver_map_context(envios, target_estado), ensure_ascii=False) if envios else None
         return templates.TemplateResponse(
             request,
             "_chofer_entregas.html",
-            {"ok": True, "envios": envios, "estado": target_estado, "detail": None},
+            {
+                "ok": True,
+                "envios": envios,
+                "estado": target_estado,
+                "detail": None,
+                "driver_map_json": driver_map_json,
+            },
         )
 
     @application.get("/partials/tracking", response_class=HTMLResponse)
@@ -1052,16 +1227,57 @@ def create_app(http_client: httpx.AsyncClient | None = None) -> FastAPI:
         store_url = _node_url(spec)
 
         async def _call(client: httpx.AsyncClient) -> dict[str, object]:
-            central_res, replica_res = await asyncio.gather(
-                _fetch_json(client, f"{central_url}/api/v1/envios/{code}"),
-                _fetch_json(client, f"{store_url}/replica/tracking/{code}"),
-            )
+            has_cookie = bool(_auth_headers(request))
+            if has_cookie:
+                central_res, replica_res, current_user = await asyncio.gather(
+                    _fetch_json(client, f"{central_url}/api/v1/envios/{code}"),
+                    _fetch_json(client, f"{store_url}/replica/tracking/{code}"),
+                    _fetch_current_user(client, request),
+                )
+            else:
+                central_res, replica_res = await asyncio.gather(
+                    _fetch_json(client, f"{central_url}/api/v1/envios/{code}"),
+                    _fetch_json(client, f"{store_url}/replica/tracking/{code}"),
+                )
+                current_user = None
+
+            map_role = str(_role_context(current_user)["role"])
+            map_config_json: str | None = None
+            if central_res["ok"] and isinstance(central_res.get("data"), dict):
+                cdata = central_res["data"]
+                map_config_json = json.dumps(
+                    _build_map_context(
+                        tracking_code=code,
+                        store_id=str(cdata.get("tienda_id") or spec.node_id),
+                        estado=str(cdata.get("estado", "CREADO")),
+                        zona_codigo=_safe_int(cdata.get("zona_codigo"), 2),
+                        ultima_ubicacion=str(cdata.get("ultima_ubicacion", "")),
+                        role=map_role,
+                    ),
+                    ensure_ascii=False,
+                )
+            elif replica_res["ok"] and isinstance(replica_res.get("data"), dict):
+                rdata = replica_res["data"]
+                map_config_json = json.dumps(
+                    _build_map_context(
+                        tracking_code=code,
+                        store_id=str(rdata.get("store_id") or spec.node_id),
+                        estado=str(rdata.get("estado_actual", "CREADO")),
+                        zona_codigo=2,
+                        ultima_ubicacion=str(rdata.get("ultima_ubicacion", "")),
+                        role=map_role,
+                    ),
+                    ensure_ascii=False,
+                )
+
             return {
                 "tracking_code": code,
                 "store_label": spec.label,
                 "central_res": central_res,
                 "replica_res": replica_res,
                 "timeline": _build_timeline(central_res, replica_res),
+                "map_config_json": map_config_json,
+                "map_role": map_role,
             }
 
         context = await _run_with_client(request, _call)

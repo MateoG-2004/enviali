@@ -1,0 +1,30 @@
+<div class="enviali-map-card" data-enviali-map data-map-config='{{ map_json }}'>
+  <div class="enviali-map-viewport">
+    <div class="enviali-map-canvas" role="region" aria-label="{{ map_aria_label | default('Mapa de recorrido del envío') }}"></div>
+    {% if map_privacy_badge %}
+    <div class="map-privacy-pill">
+      <span class="anomaly-dot" style="color: var(--sem-ok);"></span>
+      <span>{{ map_privacy_badge }}</span>
+    </div>
+    {% endif %}
+  </div>
+  <div class="map-hud">
+    {% if map_driver_header %}
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+      <span style="font-size: 12px; font-weight: 500; color: var(--fg);">Parada activa</span>
+      <span class="mono" style="font-size: 12px; color: var(--fg-muted);" data-driver-active-code></span>
+    </div>
+    {% endif %}
+    <div class="map-controls">
+      <button type="button" class="map-play-btn" data-map-play aria-pressed="false">Simular</button>
+      <div class="map-speed-group" role="group" aria-label="Velocidad de simulación">
+        <button type="button" class="map-speed-btn" data-map-speed="1" aria-pressed="false">1×</button>
+        <button type="button" class="map-speed-btn is-active" data-map-speed="2" aria-pressed="true">2×</button>
+        <button type="button" class="map-speed-btn" data-map-speed="4" aria-pressed="false">4×</button>
+      </div>
+      <input class="map-scrubber" type="range" min="0" max="100" value="18" data-map-scrubber aria-label="Progreso simulado del viaje">
+      <button type="button" class="map-reset-btn" data-map-reset>Reiniciar</button>
+    </div>
+    <div class="map-telemetry" data-map-telemetry>Calculando ruta…</div>
+  </div>
+</div>

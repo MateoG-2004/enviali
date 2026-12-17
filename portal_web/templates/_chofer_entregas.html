@@ -1,10 +1,20 @@
 {% if ok %}
   {% if envios %}
+    {% if driver_map_json %}
+      {% set map_json = driver_map_json %}
+      {% set map_privacy_badge = "" %}
+      {% set map_aria_label = "Mapa de ruta del transportista" %}
+      {% set map_driver_header = true %}
+      {% include "_map_card.html" %}
+    {% endif %}
     {% for item in envios %}
     <article class="driver-card partial-fade">
-      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
         <span class="shipment-row-code" style="font-size: 15px;">{{ item.tracking_code }}</span>
-        <span class="shipment-row-state mono">v{{ item.version }} · {{ item.peso_facturable_kg }} kg</span>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button type="button" class="quiet-link" data-driver-focus="{{ item.tracking_code }}" style="min-height: 28px; font-size: 12.5px;">Ver en mapa</button>
+          <span class="shipment-row-state mono">v{{ item.version }} · {{ item.peso_facturable_kg }} kg</span>
+        </div>
       </div>
       <div style="font-size: 14px; color: var(--fg);">{{ item.ultima_ubicacion }}</div>
       <div style="font-size: 13px; color: var(--fg-muted);">{{ item.store_label }} · Zona {{ item.zona_codigo }}</div>

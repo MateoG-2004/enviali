@@ -30,6 +30,12 @@
   --sem-err: #9E2A2B;
   --sem-err-soft: rgba(158, 42, 43, 0.08);
 
+  --map-surface: #EFECE4;
+  --map-route: #171716;
+  --map-route-muted: rgba(23, 23, 22, 0.28);
+  --map-privacy-fill: rgba(22, 101, 52, 0.14);
+  --map-privacy-stroke: rgba(22, 101, 52, 0.55);
+
   --grain-opacity: 0.022;
 }
 
@@ -61,6 +67,12 @@
   --sem-warn-soft: rgba(234, 182, 118, 0.11);
   --sem-err: #E88B84;
   --sem-err-soft: rgba(232, 139, 132, 0.11);
+
+  --map-surface: #181816;
+  --map-route: #F2F1EC;
+  --map-route-muted: rgba(242, 241, 236, 0.30);
+  --map-privacy-fill: rgba(110, 231, 183, 0.14);
+  --map-privacy-stroke: rgba(110, 231, 183, 0.55);
 
   --grain-opacity: 0.032;
 }
