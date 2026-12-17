@@ -1152,7 +1152,11 @@ def test_mapa_privacidad_public_vs_exacto_tienda_admin() -> None:
         pub_html = html.unescape(r_pub.text)
         assert "data-enviali-map" in pub_html
         assert '"mode": "approx"' in pub_html
-        assert "Ubicación aproximada · Privacidad activa" in pub_html
+        assert '"origin_approx"' in pub_html
+        assert '"destination_approx"' in pub_html
+        assert '"checkpoints"' in pub_html
+        assert "Ubicación aproximada por checkpoints · Privacidad activa" in pub_html
+        assert '"corridor"' not in pub_html
         assert "exact_destination" not in pub_html
         assert '"destination"' not in pub_html
 

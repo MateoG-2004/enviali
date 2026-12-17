@@ -20,7 +20,7 @@
 
   {% if map_config_json %}
     {% set map_json = map_config_json %}
-    {% set map_privacy_badge = "Ubicación aproximada · Privacidad activa" if map_role == "PUBLIC" else "" %}
+    {% set map_privacy_badge = "Ubicación aproximada por checkpoints · Privacidad activa" if map_role == "PUBLIC" else "" %}
     {% set map_aria_label = "Mapa de seguimiento del envío" %}
     {% set map_driver_header = false %}
     {% include "_map_card.html" %}
